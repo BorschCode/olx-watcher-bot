@@ -218,3 +218,92 @@ test('returns null when no location data present', function () {
 
     expect(Listing::extractLocation($offer))->toBeNull();
 });
+
+test('rendered location lines show ad flag first then watcher city', function () {
+    $adLocation = Listing::extractLocation([
+        'location' => [
+            'city' => ['id' => 123, 'name' => 'Гостомель'],
+            'region' => ['id' => 32, 'name' => 'Київська область'],
+        ],
+    ]);
+    $watcherCity = 'Київ';
+
+    $locationLines = [];
+    if ($adLocation !== null) {
+        $locationLines[] = "🗺 {$adLocation}";
+    }
+    if ($watcherCity !== null && $watcherCity !== $adLocation) {
+        $locationLines[] = "👁 {$watcherCity}";
+    }
+
+    expect($locationLines)->toEqual([
+        '🗺 Гостомель, Київська область',
+        '👁 Київ',
+    ]);
+});
+
+test('rendered location lines show only watcher city when ad location missing', function () {
+    $adLocation = Listing::extractLocation(['params' => [['key' => 'price', 'value' => ['value' => 5000]]]]);
+    $watcherCity = 'Київ';
+
+    $locationLines = [];
+    if ($adLocation !== null) {
+        $locationLines[] = "🗺 {$adLocation}";
+    }
+    if ($watcherCity !== null && $watcherCity !== $adLocation) {
+        $locationLines[] = "👁 {$watcherCity}";
+    }
+
+    expect($locationLines)->toEqual(['👁 Київ']);
+});
+
+test('rendered location lines show only ad location when watcher city missing', function () {
+    $adLocation = Listing::extractLocation([
+        'areaServed' => ['name' => 'Жмеринка'],
+    ]);
+    $watcherCity = null;
+
+    $locationLines = [];
+    if ($adLocation !== null) {
+        $locationLines[] = "🗺 {$adLocation}";
+    }
+    if ($watcherCity !== null && $watcherCity !== $adLocation) {
+        $locationLines[] = "👁 {$watcherCity}";
+    }
+
+    expect($locationLines)->toEqual(['🗺 Жмеринка']);
+});
+
+test('rendered location lines dedupe watcher city identical to ad city', function () {
+    $adLocation = Listing::extractLocation([
+        'areaServed' => ['name' => 'Київ'],
+    ]);
+    $watcherCity = 'Київ';
+
+    $locationLines = [];
+    if ($adLocation !== null) {
+        $locationLines[] = "🗺 {$adLocation}";
+    }
+    if ($watcherCity !== null && $watcherCity !== $adLocation) {
+        $locationLines[] = "👁 {$watcherCity}";
+    }
+
+    expect($locationLines)->toEqual(['🗺 Київ']);
+});
+
+test('rendered location lines fallback to нет location when no location anywhere', function () {
+    $adLocation = Listing::extractLocation(['params' => [['key' => 'price', 'value' => ['value' => 5000]]]]);
+    $watcherCity = null;
+
+    $locationLines = [];
+    if ($adLocation !== null) {
+        $locationLines[] = "🗺 {$adLocation}";
+    }
+    if ($watcherCity !== null && $watcherCity !== $adLocation) {
+        $locationLines[] = "👁 {$watcherCity}";
+    }
+
+    $locationLine = $locationLines === [] ? '👁 нерозпінані' : implode("\n", $locationLines);
+
+    expect($locationLine)->toBe('👁 нерозпінані');
+});

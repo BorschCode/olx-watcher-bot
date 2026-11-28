@@ -549,7 +549,7 @@ GRAPHQL;
             $priceUsd ? '💰 '.number_format($priceUsd, 0, '.', ' ').' $' : null,
             $mileage ? "🛣 {$mileage}" : null,
             ($fuel || $gearbox) ? '⛽ '.implode(' | ', array_filter([$fuel, $gearbox])) : null,
-            $city ? "📍 {$city}" : null,
+            $city ? "👁 {$city}" : null,
             $addDate ? "📅 Додано: {$addDate}" : null,
             "🔗 {$url}",
             "👁 Watcher #{$watcher->id}",
@@ -934,13 +934,27 @@ GRAPHQL;
         $showSquareMeters = $category === null || $category->show_square_meters;
         $showSaleDate = $category === null || $category->show_sale_date;
 
-        $locationLine = '📍 нерозпінано';
+        $locationLines = [];
         if ($showLocation) {
-            $location = Listing::extractLocation($offer) ?? $watcher->city?->name ?? 'нерозпінано';
-
-            if ($location !== 'нерозпінано') {
-                $locationLine = "📍 {$location}";
+            // Source 1 — real location from the OLX ad/offer itself.
+            $adLocation = Listing::extractLocation($offer);
+            if ($adLocation !== null) {
+                $locationLines[] = "🗺 {$adLocation}";
             }
+
+            // Source 2 — watcher-configured city.
+            $watcherCity = $watcher->city?->name;
+            if ($watcherCity !== null && $watcherCity !== $adLocation) {
+                $locationLines[] = "👁 {$watcherCity}";
+            }
+
+            if ($locationLines === []) {
+                $locationLine = '👁 нерозпінано';
+            } else {
+                $locationLine = implode("\n", $locationLines);
+            }
+        } else {
+            $locationLine = '';
         }
 
         $currencySymbol = $this->currencySymbol($watcher);
