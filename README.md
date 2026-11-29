@@ -14,6 +14,7 @@ Telegram-бот для автоматичного моніторингу руб�
 * Telegram-сповіщення в реальному часі
 * плановий запуск через scheduler / queue
 * адмін-панель для керування джерелами
+* ручне збереження оголошення за посиланням через команду `/savelisting`
 * Docker-оточення для швидкого запуску
 * Redis-ready для черг
 
@@ -54,6 +55,10 @@ Allow: /
 * MySQL
 * Docker + Laravel Sail
 * Redis (optional)
+
+## Screenshots
+
+![Saved listings](docs/saved.png)
 
 ---
 
@@ -146,6 +151,7 @@ TELEGRAM_BOT_TOKEN=your_token_here
 2. встановити інтервал перевірки
 3. бот зберігає знайдені оголошення
 4. нові позиції надсилаються в Telegram
+5. або вручну зберегти оголошення командою `/savelisting` із посиланням на OLX
 
 ---
 
