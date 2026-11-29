@@ -549,10 +549,10 @@ GRAPHQL;
             $priceUsd ? '💰 '.number_format($priceUsd, 0, '.', ' ').' $' : null,
             $mileage ? "🛣 {$mileage}" : null,
             ($fuel || $gearbox) ? '⛽ '.implode(' | ', array_filter([$fuel, $gearbox])) : null,
-            $city ? "👁 {$city}" : null,
+            $city ? "📍👁 {$city}" : null,
             $addDate ? "📅 Додано: {$addDate}" : null,
             "🔗 {$url}",
-            "👁 Watcher #{$watcher->id}",
+            "📍👁 Watcher #{$watcher->id}",
         ]));
 
         $replyMarkup = InlineKeyboardMarkup::make()->addRow(
@@ -945,11 +945,11 @@ GRAPHQL;
             // Source 2 — watcher-configured city.
             $watcherCity = $watcher->city?->name;
             if ($watcherCity !== null && $watcherCity !== $adLocation) {
-                $locationLines[] = "👁 {$watcherCity}";
+                $locationLines[] = "📍👁 {$watcherCity}";
             }
 
             if ($locationLines === []) {
-                $locationLine = '👁 нерозпінано';
+                $locationLine = '📍👁 нерозпінані';
             } else {
                 $locationLine = implode("\n", $locationLines);
             }
@@ -969,7 +969,7 @@ GRAPHQL;
             $refreshedAt && $refreshedAt !== $createdAt ? "🔄 Оновлено: {$refreshedAt}" : null,
             $showSaleDate && $validUntil ? "⏰ Активно до: {$validUntil}" : null,
             "🔗 {$offer['url']}",
-            "👁 Watcher #{$watcher->id}",
+            "📍👁 Watcher #{$watcher->id}",
         ]));
 
         $replyMarkup = InlineKeyboardMarkup::make()->addRow(

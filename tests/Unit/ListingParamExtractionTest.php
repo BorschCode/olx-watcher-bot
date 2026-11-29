@@ -233,12 +233,12 @@ test('rendered location lines show ad flag first then watcher city', function ()
         $locationLines[] = "🗺 {$adLocation}";
     }
     if ($watcherCity !== null && $watcherCity !== $adLocation) {
-        $locationLines[] = "👁 {$watcherCity}";
+        $locationLines[] = "📍👁 {$watcherCity}";
     }
 
     expect($locationLines)->toEqual([
         '🗺 Гостомель, Київська область',
-        '👁 Київ',
+        '📍👁 Київ',
     ]);
 });
 
@@ -251,10 +251,10 @@ test('rendered location lines show only watcher city when ad location missing', 
         $locationLines[] = "🗺 {$adLocation}";
     }
     if ($watcherCity !== null && $watcherCity !== $adLocation) {
-        $locationLines[] = "👁 {$watcherCity}";
+        $locationLines[] = "📍👁 {$watcherCity}";
     }
 
-    expect($locationLines)->toEqual(['👁 Київ']);
+    expect($locationLines)->toEqual(['📍👁 Київ']);
 });
 
 test('rendered location lines show only ad location when watcher city missing', function () {
@@ -268,7 +268,7 @@ test('rendered location lines show only ad location when watcher city missing', 
         $locationLines[] = "🗺 {$adLocation}";
     }
     if ($watcherCity !== null && $watcherCity !== $adLocation) {
-        $locationLines[] = "👁 {$watcherCity}";
+        $locationLines[] = "📍👁 {$watcherCity}";
     }
 
     expect($locationLines)->toEqual(['🗺 Жмеринка']);
@@ -285,7 +285,7 @@ test('rendered location lines dedupe watcher city identical to ad city', functio
         $locationLines[] = "🗺 {$adLocation}";
     }
     if ($watcherCity !== null && $watcherCity !== $adLocation) {
-        $locationLines[] = "👁 {$watcherCity}";
+        $locationLines[] = "📍👁 {$watcherCity}";
     }
 
     expect($locationLines)->toEqual(['🗺 Київ']);
@@ -300,10 +300,10 @@ test('rendered location lines fallback to нет location when no location anywh
         $locationLines[] = "🗺 {$adLocation}";
     }
     if ($watcherCity !== null && $watcherCity !== $adLocation) {
-        $locationLines[] = "👁 {$watcherCity}";
+        $locationLines[] = "📍👁 {$watcherCity}";
     }
 
-    $locationLine = $locationLines === [] ? '👁 нерозпінані' : implode("\n", $locationLines);
+    $locationLine = $locationLines === [] ? '📍👁 нерозпінані' : implode("\n", $locationLines);
 
-    expect($locationLine)->toBe('👁 нерозпінані');
+    expect($locationLine)->toBe('📍👁 нерозпінані');
 });
