@@ -35,7 +35,6 @@ function listingPayload(): array
 
 beforeEach(function () {
     Cache::flush();
-    Http::fake();
 });
 
 test('non-admin cannot start manual save', function () {

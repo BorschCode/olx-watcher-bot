@@ -19,29 +19,32 @@ class SaveListingFromUrlHandler
     public function __invoke(Nutgram $bot): void
     {
         $chatId = (string) $bot->chatId();
+        $text = $bot->message()?->text ?? '';
         $adminChatId = (string) config('nutgram.admin_chat_id', '');
         $isAdmin = $adminChatId !== '' && $chatId === $adminChatId;
 
-        if (! $isAdmin) {
-            Log::warning('Unauthorized manual save attempt', [
-                'chat_id' => $chatId,
-                'user_id' => $bot->userId(),
-            ]);
-
-            $bot->sendMessage(text: '⛔ Доступ заборонено.');
-
-            return;
-        }
-
-        $text = $bot->message()?->text ?? '';
-
         if ($this->isSaveListingCommand($text)) {
+            if (! $isAdmin) {
+                Log::warning('Unauthorized manual save attempt', [
+                    'chat_id' => $chatId,
+                    'user_id' => $bot->userId(),
+                ]);
+
+                $bot->sendMessage(text: '⛔ Доступ заборонено.');
+
+                return;
+            }
+
             Cache::put(self::cacheKey($chatId), true, now()->addSeconds(self::CACHE_TTL_SECONDS));
 
             $bot->sendMessage(
                 text: '🔗 Надішліть посилання на оголошення OLX, яке бажаєте зберегти.',
             );
 
+            return;
+        }
+
+        if (! $isAdmin) {
             return;
         }
 
