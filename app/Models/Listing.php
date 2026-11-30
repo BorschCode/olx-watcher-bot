@@ -134,8 +134,13 @@ class Listing extends Model
 
         // 3. GraphQL / OLX prerendered: actual city + region (not the search-area city alone).
         // Supports both GraphQL shape location.city.name and OLX HTML shape location.settlement.
-        $city = $offer['location']['city']['name'] ?? $offer['location']['settlement'] ?? null;
-        $region = $offer['location']['region']['name'] ?? $offer['location']['region'] ?? null;
+        $location = $offer['location'] ?? null;
+        $city = is_array($location)
+            ? ($location['city']['name'] ?? $location['settlement'] ?? null)
+            : null;
+        $region = is_array($location)
+            ? ($location['region']['name'] ?? $location['region'] ?? null)
+            : null;
 
         if (is_string($city) && $city !== '') {
             return is_string($region) && $region !== ''
@@ -143,8 +148,11 @@ class Listing extends Model
                 : $city;
         }
 
-        // 4. Flat fallbacks.
-        $city = $offer['city']['name'] ?? $offer['locationCityName'] ?? null;
+        // 4. Flat fallbacks. `city` may be a string (e.g. "Гора") or an array with a `name` key.
+        $rawCity = $offer['city'] ?? $offer['locationCityName'] ?? null;
+        $city = is_array($rawCity)
+            ? ($rawCity['name'] ?? null)
+            : (is_string($rawCity) ? $rawCity : null);
 
         if (is_string($city) && $city !== '') {
             return $city;

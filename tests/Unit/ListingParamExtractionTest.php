@@ -307,3 +307,46 @@ test('rendered location lines fallback to нет location when no location anywh
 
     expect($locationLine)->toBe('📍👁 нерозпінані');
 });
+
+test('extracts flat string city from offer', function () {
+    expect(Listing::extractLocation(['city' => 'Гора']))->toBe('Гора');
+});
+
+test('extracts flat string city when location missing', function () {
+    expect(Listing::extractLocation(['city' => 'Львів', 'params' => [['key' => 'price', 'value' => ['value' => 5000]]]]))->toBe('Львів');
+});
+
+test('extracts graphql city and region when city differs from watcher city', function () {
+    $offer = [
+        'location' => [
+            'city' => ['id' => 123, 'name' => 'Гора', 'normalized_name' => 'hora'],
+            'region' => ['id' => 32, 'name' => 'Київська область', 'normalized_name' => 'kyivska_oblast'],
+        ],
+    ];
+
+    expect(Listing::extractLocation($offer))->toBe('Гора, Київська область');
+});
+
+test('rendered location lines show ad flag first then watcher city for different locations', function () {
+    $offer = [
+        'location' => [
+            'city' => ['id' => 123, 'name' => 'Гора', 'normalized_name' => 'hora'],
+            'region' => ['id' => 32, 'name' => 'Київська область', 'normalized_name' => 'kyivska_oblast'],
+        ],
+    ];
+    $adLocation = Listing::extractLocation($offer);
+    $watcherCity = 'Київ';
+
+    $locationLines = [];
+    if ($adLocation !== null) {
+        $locationLines[] = "🗺 {$adLocation}";
+    }
+    if ($watcherCity !== null && $watcherCity !== $adLocation) {
+        $locationLines[] = "📍👁 {$watcherCity}";
+    }
+
+    expect($locationLines)->toEqual([
+        '🗺 Гора, Київська область',
+        '📍👁 Київ',
+    ]);
+});
