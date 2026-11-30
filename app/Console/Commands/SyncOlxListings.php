@@ -934,6 +934,19 @@ GRAPHQL;
         $showSquareMeters = $category === null || $category->show_square_meters;
         $showSaleDate = $category === null || $category->show_sale_date;
 
+        // Debug: log raw offer location input so a missing ad location can be traced
+        // and the extraction logic improved for that offer's data shape.
+        Log::debug('OLX offer location input', [
+            'watcher_id' => $watcher->id,
+            'offer_id' => $offer['id'] ?? null,
+            'location' => $offer['location'] ?? null,
+            'city' => $offer['city'] ?? null,
+            'locationCityName' => $offer['locationCityName'] ?? null,
+            'areaServed' => $offer['areaServed'] ?? null,
+            'address' => $offer['address'] ?? null,
+            'watcher_city' => $watcher->city?->name,
+        ]);
+
         $locationLines = [];
         if ($showLocation) {
             // Source 1 — real location from the OLX ad/offer itself.
