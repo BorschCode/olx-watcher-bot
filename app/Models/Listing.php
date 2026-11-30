@@ -136,10 +136,10 @@ class Listing extends Model
         // Supports both GraphQL shape location.city.name and OLX HTML shape location.settlement.
         $location = $offer['location'] ?? null;
         $city = is_array($location)
-            ? ($location['city']['name'] ?? $location['settlement'] ?? null)
+            ? ($location['city']['name'] ?? $location['settlement'] ?? $location['cityName'] ?? null)
             : null;
         $region = is_array($location)
-            ? ($location['region']['name'] ?? $location['region'] ?? null)
+            ? ($location['region']['name'] ?? $location['region'] ?? $location['regionName'] ?? null)
             : null;
 
         if (is_string($city) && $city !== '') {

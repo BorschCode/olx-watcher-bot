@@ -189,6 +189,52 @@ test('extracts graphql city alone when region missing', function () {
     expect(Listing::extractLocation($offer))->toBe('Гнідин');
 });
 
+test('extracts olx prerendered location.cityName with regionName', function () {
+    $offer = [
+        'location' => [
+            'cityName' => 'Бабинці',
+            'cityId' => 31071,
+            'regionName' => 'Київська область',
+        ],
+    ];
+
+    expect(Listing::extractLocation($offer))->toBe('Бабинці, Київська область');
+});
+
+test('extracts olx prerendered location.cityName alone when region missing', function () {
+    $offer = [
+        'location' => [
+            'cityName' => 'Баabinці',
+        ],
+    ];
+
+    expect(Listing::extractLocation($offer))->toBe('Баabinці');
+});
+
+test('renders ad cityName+region then watcher city for different locations', function () {
+    $offer = [
+        'location' => [
+            'cityName' => 'Гостомель',
+            'regionName' => 'Київська область',
+        ],
+    ];
+    $adLocation = Listing::extractLocation($offer);
+    $watcherCity = 'Київ';
+
+    $locationLines = [];
+    if ($adLocation !== null) {
+        $locationLines[] = "🗺 {$adLocation}";
+    }
+    if ($watcherCity !== null && $watcherCity !== $adLocation) {
+        $locationLines[] = "📍👁 {$watcherCity}";
+    }
+
+    expect($locationLines)->toEqual([
+        '🗺 Гостомель, Київська область',
+        '📍👁 Київ',
+    ]);
+});
+
 test('extracts olx prerendered location.settlement with region', function () {
     $offer = [
         'location' => [
