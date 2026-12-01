@@ -276,15 +276,15 @@ test('rendered location lines show ad flag first then watcher city', function ()
 
     $locationLines = [];
     if ($adLocation !== null) {
-        $locationLines[] = "🗺 {$adLocation}";
+        $locationLines[] = "🏘 {$adLocation}";
     }
     if ($watcherCity !== null && $watcherCity !== $adLocation) {
-        $locationLines[] = "📍👁 {$watcherCity}";
+        $locationLines[] = "🔎 {$watcherCity}";
     }
 
     expect($locationLines)->toEqual([
-        '🗺 Гостомель, Київська область',
-        '📍👁 Київ',
+        '🏘 Гостомель, Київська область',
+        '🔎 Київ',
     ]);
 });
 
@@ -294,13 +294,13 @@ test('rendered location lines show only watcher city when ad location missing', 
 
     $locationLines = [];
     if ($adLocation !== null) {
-        $locationLines[] = "🗺 {$adLocation}";
+        $locationLines[] = "🏘 {$adLocation}";
     }
     if ($watcherCity !== null && $watcherCity !== $adLocation) {
-        $locationLines[] = "📍👁 {$watcherCity}";
+        $locationLines[] = "🔎 {$watcherCity}";
     }
 
-    expect($locationLines)->toEqual(['📍👁 Київ']);
+    expect($locationLines)->toEqual(['🔎 Київ']);
 });
 
 test('rendered location lines show only ad location when watcher city missing', function () {
@@ -311,13 +311,13 @@ test('rendered location lines show only ad location when watcher city missing', 
 
     $locationLines = [];
     if ($adLocation !== null) {
-        $locationLines[] = "🗺 {$adLocation}";
+        $locationLines[] = "🏘 {$adLocation}";
     }
     if ($watcherCity !== null && $watcherCity !== $adLocation) {
-        $locationLines[] = "📍👁 {$watcherCity}";
+        $locationLines[] = "🔎 {$watcherCity}";
     }
 
-    expect($locationLines)->toEqual(['🗺 Жмеринка']);
+    expect($locationLines)->toEqual(['🏘 Жмеринка']);
 });
 
 test('rendered location lines dedupe watcher city identical to ad city', function () {
@@ -328,13 +328,13 @@ test('rendered location lines dedupe watcher city identical to ad city', functio
 
     $locationLines = [];
     if ($adLocation !== null) {
-        $locationLines[] = "🗺 {$adLocation}";
+        $locationLines[] = "🏘 {$adLocation}";
     }
     if ($watcherCity !== null && $watcherCity !== $adLocation) {
-        $locationLines[] = "📍👁 {$watcherCity}";
+        $locationLines[] = "🔎 {$watcherCity}";
     }
 
-    expect($locationLines)->toEqual(['🗺 Київ']);
+    expect($locationLines)->toEqual(['🏘 Київ']);
 });
 
 test('rendered location lines fallback to нет location when no location anywhere', function () {
@@ -343,15 +343,15 @@ test('rendered location lines fallback to нет location when no location anywh
 
     $locationLines = [];
     if ($adLocation !== null) {
-        $locationLines[] = "🗺 {$adLocation}";
+        $locationLines[] = "🏘 {$adLocation}";
     }
     if ($watcherCity !== null && $watcherCity !== $adLocation) {
-        $locationLines[] = "📍👁 {$watcherCity}";
+        $locationLines[] = "🔎 {$watcherCity}";
     }
 
-    $locationLine = $locationLines === [] ? '📍👁 нерозпінані' : implode("\n", $locationLines);
+    $locationLine = $locationLines === [] ? '🔎 нерозпінані' : implode("\n", $locationLines);
 
-    expect($locationLine)->toBe('📍👁 нерозпінані');
+    expect($locationLine)->toBe('🔎 нерозпінані');
 });
 
 test('extracts flat string city from offer', function () {
@@ -385,14 +385,14 @@ test('rendered location lines show ad flag first then watcher city for different
 
     $locationLines = [];
     if ($adLocation !== null) {
-        $locationLines[] = "🗺 {$adLocation}";
+        $locationLines[] = "🏘 {$adLocation}";
     }
     if ($watcherCity !== null && $watcherCity !== $adLocation) {
-        $locationLines[] = "📍👁 {$watcherCity}";
+        $locationLines[] = "🔎 {$watcherCity}";
     }
 
     expect($locationLines)->toEqual([
-        '🗺 Гора, Київська область',
-        '📍👁 Київ',
+        '🏘 Гора, Київська область',
+        '🔎 Київ',
     ]);
 });

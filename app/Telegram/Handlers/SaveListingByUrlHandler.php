@@ -1,0 +1,171 @@
+<?php
+
+namespace App\Telegram\Handlers;
+
+use App\Models\Listing;
+use App\Models\SavedAd;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use SergiX44\Nutgram\Nutgram;
+
+class SaveListingByUrlHandler
+{
+    private const string CACHE_PREFIX = 'olx_offer_';
+
+    public function __invoke(Nutgram $bot): void
+    {
+        $chatId = (string) $bot->chatId();
+        $adminChatId = (string) config('nutgram.admin_chat_id', '');
+        $isAdmin = $adminChatId !== '' && $chatId === $adminChatId;
+
+        if (! $isAdmin) {
+            Log::warning('Unauthorized /save attempt', [
+                'chat_id' => $chatId,
+                'user_id' => $bot->userId(),
+            ]);
+
+            $bot->sendMessage(text: '⛔ Доступ заборонено.');
+
+            return;
+        }
+
+        $text = $bot->message()?->text ?? '';
+        $url = trim(preg_replace('/^\/save(@\w+)?\s+/i', '', $text));
+
+        if ($url === '' || $url === $text) {
+            $bot->sendMessage(
+                text: '📌 Надішніть посилання на оголошення OLX після команди /save.'
+                    ."\nПриклад: /save https://www.olx.ua/d/uk/obyavlenie/odnopoverhoviy-budinok-ID11MU27.html",
+            );
+
+            return;
+        }
+
+        $olxId = $this->extractOlxId($url);
+
+        if ($olxId === null) {
+            $bot->sendMessage(
+                text: '❌ Не вдалося визначити ID оголошення OLX з посилання.'
+                    ."\nПереконайтеся, що посилання має вигляд: ...-ID11MU27.html",
+            );
+
+            return;
+        }
+
+        $cached = Cache::get(self::CACHE_PREFIX.(string) $olxId)
+            ?? $this->fetchFromOlxApi((int) $olxId);
+
+        if ($cached === null) {
+            $bot->sendMessage(text: '❌ Оголошення не знайдено або недоступне.');
+
+            return;
+        }
+
+        $offer = $cached['offer'];
+
+        $savedAd = SavedAd::firstOrCreate(
+            [
+                'olx_id' => (int) $olxId,
+                'source' => 'manual',
+                'telegram_chat_id' => $chatId,
+            ],
+            [
+                'title' => $offer['title'] ?? '',
+                'url' => $offer['url'] ?? $url,
+                'price' => $cached['price'],
+                'images' => $cached['images'] ?: null,
+                'published_at' => $this->parseDate($offer['created_time'] ?? null),
+                'refreshed_at' => $this->parseDate($offer['last_refresh_time'] ?? $offer['lastRefreshTime'] ?? null),
+                'valid_until' => $this->parseDate($offer['price_valid_until'] ?? $offer['validToTime'] ?? null),
+            ],
+        );
+
+        if (! $savedAd->wasRecentlyCreated) {
+            $bot->sendMessage(text: '📌 Оголошення вже збережене раніше.');
+
+            return;
+        }
+
+        Log::info('Ad saved via /save command', [
+            'olx_id' => $olxId,
+            'telegram_chat_id' => $chatId,
+            'saved_ad_id' => $savedAd->id,
+        ]);
+
+        $bot->sendMessage(text: '✅ Оголошення збережене.');
+    }
+
+    private function extractOlxId(string $text): ?int
+    {
+        if (! preg_match('/^https?:\/\/(www\.)?olx\.ua\/(?:d\/uk\/)?obyavlenie\/[^\/]*-ID([A-Za-z0-9]+)\.html/', $text, $m)) {
+            return null;
+        }
+
+        $chars = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+        $result = 0;
+
+        foreach (str_split($m[2]) as $char) {
+            $pos = strpos($chars, $char);
+            if ($pos === false) {
+                return null;
+            }
+
+            $result = $result * 62 + $pos;
+        }
+
+        return $result > 0 ? $result : null;
+    }
+
+    /** @return array<string, mixed>|null */
+    private function fetchFromOlxApi(int $olxId): ?array
+    {
+        try {
+            $response = Http::withHeaders([
+                'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+                'Accept' => 'application/json',
+                'Accept-Language' => 'uk-UA,uk;q=0.9',
+                'Referer' => 'https://www.olx.ua/',
+            ])->get("https://www.olx.ua/api/v1/offers/{$olxId}");
+
+            if (! $response->successful()) {
+                return null;
+            }
+
+            $offer = $response->json('data');
+
+            if (! is_array($offer) || empty($offer)) {
+                return null;
+            }
+
+            return [
+                'offer' => $offer,
+                'price' => Listing::extractPrice($offer),
+                'images' => Listing::extractImages($offer),
+            ];
+        } catch (\Throwable $e) {
+            Log::warning('OLX API fetch failed in SaveListingByUrlHandler', [
+                'olx_id' => $olxId,
+                'error' => $e->getMessage(),
+            ]);
+
+            return null;
+        }
+    }
+
+    private function parseDate(mixed $date): ?CarbonImmutable
+    {
+        if ($date === null) {
+            return null;
+        }
+
+        try {
+            return is_numeric($date)
+                ? CarbonImmutable::createFromTimestamp((int) $date)
+                : CarbonImmutable::parse((string) $date);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+}

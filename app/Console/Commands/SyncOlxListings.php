@@ -952,17 +952,17 @@ GRAPHQL;
             // Source 1 — real location from the OLX ad/offer itself.
             $adLocation = Listing::extractLocation($offer);
             if ($adLocation !== null) {
-                $locationLines[] = "🗺 {$adLocation}";
+                $locationLines[] = "🏘 {$adLocation}";
             }
 
             // Source 2 — watcher-configured city.
             $watcherCity = $watcher->city?->name;
             if ($watcherCity !== null && $watcherCity !== $adLocation) {
-                $locationLines[] = "📍👁 {$watcherCity}";
+                $locationLines[] = "🔎 {$watcherCity}";
             }
 
             if ($locationLines === []) {
-                $locationLine = '📍👁 нерозпінані';
+                $locationLine = '🔎 нерозпінані';
             } else {
                 $locationLine = implode("\n", $locationLines);
             }
@@ -974,15 +974,15 @@ GRAPHQL;
 
         $caption = implode("\n", array_filter([
             "🆕 <b>{$offer['title']}</b>",
-            $price ? '💰 '.number_format($price, 0, '.', ' ').$currencySymbol : null,
+            $price ? '💵 '.number_format($price, 0, '.', ' ').$currencySymbol : null,
             $showRooms && $rooms ? "🚪 Кімнат: {$rooms}" : null,
-            $showSquareMeters && $totalArea ? "📐 Площа: {$totalArea}" : null,
+            $showSquareMeters && $totalArea ? "📏 Площа: {$totalArea}" : null,
             $locationLine,
-            $createdAt ? "📅 Опубліковано: {$createdAt}" : null,
-            $refreshedAt && $refreshedAt !== $createdAt ? "🔄 Оновлено: {$refreshedAt}" : null,
-            $showSaleDate && $validUntil ? "⏰ Активно до: {$validUntil}" : null,
+            $createdAt ? "🗓 Опубліковано: {$createdAt}" : null,
+            $refreshedAt && $refreshedAt !== $createdAt ? "🔁 Оновлено: {$refreshedAt}" : null,
+            $showSaleDate && $validUntil ? "⌛ Активно до: {$validUntil}" : null,
             "🔗 {$offer['url']}",
-            "📍👁 Watcher #{$watcher->id}",
+            "📡 Watcher #{$watcher->id}",
         ]));
 
         $replyMarkup = InlineKeyboardMarkup::make()->addRow(
