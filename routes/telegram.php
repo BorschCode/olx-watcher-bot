@@ -6,6 +6,7 @@ use App\Telegram\Handlers\HelpHandler;
 use App\Telegram\Handlers\MyIdHandler;
 use App\Telegram\Handlers\SaveAutoRiaListingHandler;
 use App\Telegram\Handlers\SavedAdsHandler;
+use App\Telegram\Handlers\SaveListingByUrlHandler;
 use App\Telegram\Handlers\SaveListingFromUrlHandler;
 use App\Telegram\Handlers\SaveListingHandler;
 use App\Telegram\Handlers\TrackPriceHandler;
@@ -28,6 +29,7 @@ $bot->onCommand('help', HelpHandler::class)
     ->description('Показати довідку');
 $bot->onCommand('saved', SavedAdsHandler::class)
     ->description('Останні збережені оголошення');
+$bot->onText('/save(?:\s.+)?$', SaveListingByUrlHandler::class);
 $bot->onText('.*', SaveListingFromUrlHandler::class);
 $bot->onCommand('myid', MyIdHandler::class)
     ->description('Показати Chat ID та User ID');
