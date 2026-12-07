@@ -5,6 +5,7 @@ namespace App\Telegram\Handlers;
 use App\Models\Listing;
 use App\Models\SavedAd;
 use App\Support\OlxHttpClient;
+use App\Support\OlxScraper;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -94,24 +95,52 @@ class SaveListingFromUrlHandler
             return;
         }
 
+        $chatId = (string) $bot->chatId();
+
         Log::info('SaveListingFromUrlHandler: fetching OLX offer', [
             'olx_id' => $olxId,
             'url' => $text,
-            'telegram_chat_id' => (string) $bot->chatId(),
+            'telegram_chat_id' => $chatId,
         ]);
 
+        $onAttempt = function (int $a, ?string $proxy) use ($bot, $chatId): void {
+            $proxyLabel = $proxy !== null && $proxy !== '' ? $proxy : 'direct';
+            $bot->sendMessage(
+                chat_id: $chatId,
+                text: "🔄 Спроба {$a}: через проксі {$proxyLabel}",
+            );
+        };
+
         $cached = Cache::get("olx_offer_{$olxId}")
-            ?? $this->fetchFromOlxApi((int) $olxId);
+            ?? $this->fetchFromOlxApi((int) $olxId, $onAttempt);
 
         if ($cached === null) {
-            Log::warning('SaveListingFromUrlHandler: OLX offer not found', [
-                'olx_id' => $olxId,
-                'url' => $text,
-            ]);
+            $bot->sendMessage(
+                chat_id: $chatId,
+                text: '🧹 Перехід на фінальний крок: скрапінг HTML сторінки оголошення...',
+            );
 
-            $bot->sendMessage(text: '❌ Оголошення не знайдено або недоступне.');
+            $scraped = OlxScraper::scrapeOlxListing(new OlxHttpClient, $text);
 
-            return;
+            if ($scraped['title'] === null && $scraped['price'] === null && $scraped['images'] === []) {
+                Log::warning('SaveListingFromUrlHandler: OLX HTML scrape returned nothing', [
+                    'olx_id' => $olxId,
+                    'url' => $text,
+                ]);
+
+                $bot->sendMessage(text: '❌ Оголошення не знайдено або недоступне.');
+
+                return;
+            }
+
+            $cached = [
+                'offer' => [
+                    'title' => $scraped['title'],
+                    'url' => $text,
+                ],
+                'price' => $scraped['price'],
+                'images' => $scraped['images'],
+            ];
         }
 
         $offer = $cached['offer'];
@@ -176,13 +205,14 @@ class SaveListingFromUrlHandler
     }
 
     /** @return array<string, mixed>|null */
-    private function fetchFromOlxApi(int $olxId): ?array
+    private function fetchFromOlxApi(int $olxId, ?callable $onAttempt = null): ?array
     {
         try {
             $response = (new OlxHttpClient)->get(
                 url: "https://www.olx.ua/api/v1/offers/{$olxId}",
                 context: 'json',
                 logKey: 'OLX API fetch failed in SaveListingFromUrlHandler',
+                onAttempt: $onAttempt,
             );
 
             Log::debug('SaveListingFromUrlHandler: OLX API response', [
