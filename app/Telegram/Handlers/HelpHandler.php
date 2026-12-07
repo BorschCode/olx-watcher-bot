@@ -26,6 +26,7 @@ class HelpHandler
                 '<b>Команди:</b>',
                 '/saved — переглянути останні 10 збережених оголошень',
                 '/save <посилання> — зберегти оголошення OLX за посиланням',
+                '/savelisting [посилання] — зберегти оголошення OLX (адмін). Без посилання бот попросить надіслати його',
                 '/myid — показати ваш Chat ID та User ID',
                 '/help — показати цю довідку',
                 '',
@@ -39,6 +40,10 @@ class HelpHandler
                 'Або збережіть будь-яке оголошення за посиланням:',
                 '/save <посилання на оголошення OLX>',
                 'Приклад: /save https://www.olx.ua/d/uk/obyavlenie/odnopoverhoviy-budinok-ID11MU27.html',
+                '',
+                'Адміністратори також можуть використати:',
+                '/savelisting <посилання на оголошення OLX>',
+                'Приклад: /savelisting https://www.olx.ua/d/uk/obyavlenie/dvorvneviy-budinok-ID11Palx.html',
             ]);
 
             $bot->sendMessage(

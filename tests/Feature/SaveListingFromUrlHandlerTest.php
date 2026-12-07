@@ -70,6 +70,116 @@ test('admin sends invalid url gets error message', function () {
     $bot->reply()->assertCalled('sendMessage');
 });
 
+const INLINE_LISTING_URL = 'https://www.olx.ua/d/uk/obyavlenie/test-inline-ID11yI74.html';
+
+const INLINE_EXPECTED_OLX_ID = 939181894;
+
+const SHORT_LISTING_URL = 'https://www.olx.ua/uk/893078204/';
+
+const SHORT_EXPECTED_OLX_ID = 893078204;
+
+test('admin saves listing via inline /savelisting <short url>', function () {
+    /** @var FakeNutgram $bot */
+    $bot = app(Nutgram::class);
+
+    adminChatId();
+
+    Http::fake(['*olx.ua*' => Http::response(['data' => listingPayload()], 200)]);
+
+    SavedAd::where('olx_id', SHORT_EXPECTED_OLX_ID)
+        ->where('telegram_chat_id', (string) TEST_CHAT_ID)
+        ->delete();
+
+    send($bot, '/savelisting '.SHORT_LISTING_URL);
+
+    $reply = $bot->reply();
+
+    $reply->assertCalled('sendMessage');
+    $reply->assertReplyText('✅ Оголошення збережене.');
+
+    expect(SavedAd::where('source', 'manual')
+        ->where('telegram_chat_id', (string) TEST_CHAT_ID)
+        ->where('olx_id', SHORT_EXPECTED_OLX_ID)->count())->toBe(1);
+
+    /** @var SavedAd $ad */
+    $ad = SavedAd::where('source', 'manual')->where('olx_id', SHORT_EXPECTED_OLX_ID)->first();
+
+    expect($ad)->not->toBeNull()
+        ->and($ad->title)->toBe('Тестове оголошення')
+        ->and($ad->price)->toBe(10000);
+});
+
+test('admin saves listing via inline /savelisting <url> with query string', function () {
+    /** @var FakeNutgram $bot */
+    $bot = app(Nutgram::class);
+
+    adminChatId();
+
+    Http::fake(['*olx.ua*' => Http::response(['data' => listingPayload()], 200)]);
+
+    SavedAd::where('olx_id', INLINE_EXPECTED_OLX_ID)
+        ->where('telegram_chat_id', (string) TEST_CHAT_ID)
+        ->delete();
+
+    send($bot, '/savelisting '.INLINE_LISTING_URL.'?reason=observed_ad');
+
+    $reply = $bot->reply();
+
+    $reply->assertCalled('sendMessage');
+    $reply->assertReplyText('✅ Оголошення збережене.');
+});
+
+test('admin saves listing via inline /savelisting <url>', function () {
+    /** @var FakeNutgram $bot */
+    $bot = app(Nutgram::class);
+
+    adminChatId();
+
+    Http::fake(['*olx.ua*' => Http::response(['data' => listingPayload()], 200)]);
+
+    SavedAd::where('olx_id', INLINE_EXPECTED_OLX_ID)
+        ->where('telegram_chat_id', (string) TEST_CHAT_ID)
+        ->delete();
+
+    send($bot, '/savelisting '.INLINE_LISTING_URL);
+
+    $reply = $bot->reply();
+
+    $reply->assertCalled('sendMessage');
+    $reply->assertReplyText('✅ Оголошення збережене.');
+
+    expect(SavedAd::where('source', 'manual')
+        ->where('telegram_chat_id', (string) TEST_CHAT_ID)
+        ->where('olx_id', INLINE_EXPECTED_OLX_ID)->count())->toBe(1);
+
+    /** @var SavedAd $ad */
+    $ad = SavedAd::where('source', 'manual')->where('olx_id', INLINE_EXPECTED_OLX_ID)->first();
+
+    expect($ad)->not->toBeNull()
+        ->and($ad->title)->toBe('Тестове оголошення')
+        ->and($ad->price)->toBe(10000);
+});
+
+test('non-admin inline /savelisting <url> is rejected', function () {
+    SavedAd::where('olx_id', INLINE_EXPECTED_OLX_ID)
+        ->where('telegram_chat_id', (string) TEST_CHAT_ID)
+        ->delete();
+
+    /** @var FakeNutgram $bot */
+    $bot = app(Nutgram::class);
+
+    Http::fake(['*olx.ua*' => Http::response(['data' => listingPayload()], 200)]);
+
+    send($bot, '/savelisting '.INLINE_LISTING_URL);
+
+    $reply = $bot->reply();
+
+    $reply->assertCalled('sendMessage');
+    $reply->assertReplyText('⛔ Доступ заборонено.');
+
+    expect(SavedAd::count())->toBe(0);
+});
+
 test('admin saves listing successfully', function () {
     /** @var FakeNutgram $bot */
     $bot = app(Nutgram::class);
