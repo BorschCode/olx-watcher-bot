@@ -35,6 +35,14 @@ class SaveListingFromUrlHandler
                 return;
             }
 
+            $url = $this->extractUrlFromCommand($text);
+
+            if ($url !== null) {
+                $this->processUrl($bot, $url);
+
+                return;
+            }
+
             Cache::put(self::cacheKey($chatId), true, now()->addSeconds(self::CACHE_TTL_SECONDS));
 
             $bot->sendMessage(
@@ -60,7 +68,16 @@ class SaveListingFromUrlHandler
 
     private function isSaveListingCommand(string $text): bool
     {
-        return preg_match('/^\/savelisting(@\w+)?$/', $text) === 1;
+        return preg_match('/^\/savelisting(@\w+)?(\s.+)?$/', $text) === 1;
+    }
+
+    private function extractUrlFromCommand(string $text): ?string
+    {
+        if (! preg_match('/^\/savelisting(@\w+)?\s+(\S+)$/', $text, $m)) {
+            return null;
+        }
+
+        return $m[2];
     }
 
     private function processUrl(Nutgram $bot, string $text): void

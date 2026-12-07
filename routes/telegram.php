@@ -30,6 +30,8 @@ $bot->onCommand('help', HelpHandler::class)
 $bot->onCommand('saved', SavedAdsHandler::class)
     ->description('Останні збережені оголошення');
 $bot->onText('/save(?:\s.+)?$', SaveListingByUrlHandler::class);
+// /savelisting [url] — admin manual save. When a URL is attached it is processed inline,
+// otherwise the bot asks the user to send one in the next message.
 $bot->onText('.*', SaveListingFromUrlHandler::class);
 $bot->onCommand('myid', MyIdHandler::class)
     ->description('Показати Chat ID та User ID');
