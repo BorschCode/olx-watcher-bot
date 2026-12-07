@@ -4,9 +4,9 @@ namespace App\Telegram\Handlers;
 
 use App\Models\Listing;
 use App\Models\SavedAd;
+use App\Support\OlxHttpClient;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use SergiX44\Nutgram\Nutgram;
 
@@ -138,35 +138,40 @@ class SaveListingFromUrlHandler
 
     private function extractOlxId(string $text): ?int
     {
-        if (! preg_match('/^https?:\/\/(www\.)?olx\.ua\/(?:d\/uk\/)?obyavlenie\/[^\/]*-ID([A-Za-z0-9]+)\.html/', $text, $m)) {
-            return null;
-        }
+        // Full listing URL: ...obyavlenie/<slug>-ID<base62>.html
+        if (preg_match('/^https?:\/\/(www\.)?olx\.ua\/(?:d\/uk\/)?obyavlenie\/[^\/]*-ID([A-Za-z0-9]+)\.html/', $text, $m)) {
+            $chars = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+            $result = 0;
 
-        $chars = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
-        $result = 0;
+            foreach (str_split($m[2]) as $char) {
+                $pos = strpos($chars, $char);
+                if ($pos === false) {
+                    return null;
+                }
 
-        foreach (str_split($m[2]) as $char) {
-            $pos = strpos($chars, $char);
-            if ($pos === false) {
-                return null;
+                $result = $result * 62 + $pos;
             }
 
-            $result = $result * 62 + $pos;
+            return $result > 0 ? $result : null;
         }
 
-        return $result > 0 ? $result : null;
+        // Short numeric URL: olx.ua/uk/<numeric>/
+        if (preg_match('/^https?:\/\/(www\.)?olx\.ua\/uk\/(\d+)\/?(?:\?.*)?$/', $text, $m)) {
+            return (int) $m[2] > 0 ? (int) $m[2] : null;
+        }
+
+        return null;
     }
 
     /** @return array<string, mixed>|null */
     private function fetchFromOlxApi(int $olxId): ?array
     {
         try {
-            $response = Http::withHeaders([
-                'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-                'Accept' => 'application/json',
-                'Accept-Language' => 'uk-UA,uk;q=0.9',
-                'Referer' => 'https://www.olx.ua/',
-            ])->get("https://www.olx.ua/api/v1/offers/{$olxId}");
+            $response = (new OlxHttpClient)->get(
+                url: "https://www.olx.ua/api/v1/offers/{$olxId}",
+                context: 'json',
+                logKey: 'OLX API fetch failed in SaveListingFromUrlHandler',
+            );
 
             if (! $response->successful()) {
                 return null;
