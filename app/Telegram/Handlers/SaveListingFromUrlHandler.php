@@ -8,6 +8,7 @@ use App\Support\OlxHttpClient;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use SergiX44\Nutgram\Nutgram;
 
 class SaveListingFromUrlHandler
@@ -93,10 +94,21 @@ class SaveListingFromUrlHandler
             return;
         }
 
+        Log::info('SaveListingFromUrlHandler: fetching OLX offer', [
+            'olx_id' => $olxId,
+            'url' => $text,
+            'telegram_chat_id' => (string) $bot->chatId(),
+        ]);
+
         $cached = Cache::get("olx_offer_{$olxId}")
             ?? $this->fetchFromOlxApi((int) $olxId);
 
         if ($cached === null) {
+            Log::warning('SaveListingFromUrlHandler: OLX offer not found', [
+                'olx_id' => $olxId,
+                'url' => $text,
+            ]);
+
             $bot->sendMessage(text: '❌ Оголошення не знайдено або недоступне.');
 
             return;
@@ -173,13 +185,29 @@ class SaveListingFromUrlHandler
                 logKey: 'OLX API fetch failed in SaveListingFromUrlHandler',
             );
 
+            Log::debug('SaveListingFromUrlHandler: OLX API response', [
+                'olx_id' => $olxId,
+                'status' => $response->status(),
+            ]);
+
             if (! $response->successful()) {
+                Log::warning('SaveListingFromUrlHandler: OLX API request unsuccessful', [
+                    'olx_id' => $olxId,
+                    'status' => $response->status(),
+                    'body' => Str::limit($response->body(), 200),
+                ]);
+
                 return null;
             }
 
             $offer = $response->json('data');
 
             if (! is_array($offer) || empty($offer)) {
+                Log::warning('SaveListingFromUrlHandler: OLX API returned empty offer data', [
+                    'olx_id' => $olxId,
+                    'status' => $response->status(),
+                ]);
+
                 return null;
             }
 
