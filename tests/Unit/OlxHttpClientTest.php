@@ -53,6 +53,8 @@ test('retries 403 with a new fingerprint before failing', function () {
             ->push('<html>ok</html>', 200),
     ]);
 
+    config(['services.olx.proxy' => 'http://proxy.test:8080', 'services.olx.proxy_verify' => false]);
+
     $client = new OlxHttpClient(maxRetries: 2);
     $response = $client->get('https://www.olx.ua/blocked', watcherId: 8);
 
@@ -72,6 +74,8 @@ test('retries a proxy connection failure before succeeding', function () {
             : Http::response('<html>ok</html>', 200);
     });
 
+    config(['services.olx.proxy' => 'http://proxy.test:8080', 'services.olx.proxy_verify' => false]);
+
     $client = new OlxHttpClient(maxRetries: 2);
     $response = $client->get('https://www.olx.ua/blocked', watcherId: 8);
 
@@ -89,6 +93,8 @@ test('retries a proxy request failure before succeeding', function () {
             ? Create::rejectionFor(Http::failedRequest('Proxy rejected the request.', 400))
             : Http::response('<html>ok</html>', 200);
     });
+
+    config(['services.olx.proxy' => 'http://proxy.test:8080', 'services.olx.proxy_verify' => false]);
 
     $client = new OlxHttpClient(maxRetries: 2);
     $response = $client->get('https://www.olx.ua/blocked', watcherId: 8);
@@ -153,7 +159,9 @@ test('OLX client rotates pool proxies between attempts', function () {
             ->and($secondOptions['proxy'])->toBe('http://5.45.126.128:8080')
             ->and($context['proxy'])->toBe('5.45.126.128:8080');
     } finally {
-        unlink($path);
+        if (is_file($path)) {
+            unlink($path);
+        }
     }
 });
 
@@ -174,7 +182,9 @@ test('proxy pool rotates valid mixed-protocol endpoints', function () {
             ->and($pool->next())->toBe('http://5.45.126.128:8080')
             ->and($pool->next())->toBe('socks5://149.62.186.244:1080');
     } finally {
-        unlink($path);
+        if (is_file($path)) {
+            unlink($path);
+        }
     }
 });
 
@@ -204,7 +214,9 @@ test('proxy pool refresh replaces its list with valid downloaded endpoints', fun
 
         Http::assertSentCount(3);
     } finally {
-        unlink($path);
+        if (is_file($path)) {
+            unlink($path);
+        }
     }
 });
 
@@ -235,7 +247,9 @@ test('proxy pool refresh retains only proxies that can reach OLX', function () {
                 'http://5.45.126.128:8080',
             ]);
     } finally {
-        unlink($path);
+        if (is_file($path)) {
+            unlink($path);
+        }
     }
 });
 
@@ -330,7 +344,9 @@ test('proxy pool refresh preserves the existing list when no proxy passes valida
                 'http://old.proxy:8080',
             ]);
     } finally {
-        unlink($path);
+        if (is_file($path)) {
+            unlink($path);
+        }
     }
 });
 
@@ -508,7 +524,48 @@ test('OLX client drops a failing pool proxy and retries without it', function ()
             ->and($pool->all())->toBe([])
             ->and(trim((string) file_get_contents($path)))->toBe('');
     } finally {
-        unlink($path);
+        if (is_file($path)) {
+            unlink($path);
+        }
+    }
+});
+
+test('client refreshes proxy pool and rotates proxies on first fetch when no static proxy is configured', function () {
+    Http::fake([
+        'https://www.olx.ua/ok' => Http::response('<html>ok</html>', 200),
+    ]);
+
+    $path = sys_get_temp_dir().'/olx-proxies-'.uniqid().'.txt';
+    file_put_contents($path, implode(PHP_EOL, [
+        'socks5://149.62.186.244:1080',
+        'http://5.45.126.128:8080',
+    ]));
+
+    try {
+        $client = new OlxHttpClient(
+            maxRetries: 2,
+            proxyPool: new OlxProxyPool(path: $path),
+        );
+
+        // The first fetch primes the proxy pool (no static proxy configured).
+        expect($client->get('https://www.olx.ua/ok', watcherId: 8)->successful())->toBeTrue();
+
+        $reflectLastProxy = fn (): ?string => (new ReflectionProperty($client, 'lastProxy'))
+            ->getValue($client);
+
+        $client->client($client->randomFingerprint('html')['headers']);
+        $first = $reflectLastProxy();
+
+        $client->client($client->randomFingerprint('html')['headers']);
+        $second = $reflectLastProxy();
+
+        expect([$first, $second])->toHaveCount(2)
+            ->and([$first, $second])->toContain('socks5://149.62.186.244:1080')
+            ->and([$first, $second])->toContain('http://5.45.126.128:8080');
+    } finally {
+        if (is_file($path)) {
+            unlink($path);
+        }
     }
 });
 

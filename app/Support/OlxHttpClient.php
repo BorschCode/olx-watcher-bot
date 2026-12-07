@@ -19,6 +19,8 @@ class OlxHttpClient
 
     private ?string $lastProxy = null;
 
+    private bool $proxyPoolPrimed = false;
+
     /** @var list<string> */
     private const ACCEPT_LANGUAGES = [
         'uk-UA,uk;q=0.9,en-US;q=0.8,en;q=0.7',
@@ -167,6 +169,11 @@ class OlxHttpClient
         string $logKey = 'OLX fetch error',
     ): Response {
         $response = null;
+
+        if ($this->proxy === null && ! $this->proxyPoolPrimed) {
+            $this->proxyPool->refreshIfStale();
+            $this->proxyPoolPrimed = true;
+        }
 
         for ($attempt = 1; $attempt <= $this->maxRetries; $attempt++) {
             $fingerprint = $this->randomFingerprint($context);
