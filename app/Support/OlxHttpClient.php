@@ -22,7 +22,7 @@ class OlxHttpClient
     private bool $proxyPoolPrimed = false;
 
     /** @var list<string> */
-    private const ACCEPT_LANGUAGES = [
+    private const array ACCEPT_LANGUAGES = [
         'uk-UA,uk;q=0.9,en-US;q=0.8,en;q=0.7',
         'uk-UA,uk;q=0.9',
         'uk,en-US;q=0.9,en;q=0.8',
@@ -30,7 +30,7 @@ class OlxHttpClient
     ];
 
     /** @var list<array{platform: string, sec_ch_ua_platform: string, user_agent_template: string}> */
-    private const CHROME_PROFILES = [
+    private const array CHROME_PROFILES = [
         [
             'platform' => 'Windows',
             'sec_ch_ua_platform' => '"Windows"',
@@ -49,7 +49,7 @@ class OlxHttpClient
     ];
 
     /** @var list<array{platform: string, user_agent_template: string}> */
-    private const FIREFOX_PROFILES = [
+    private const array FIREFOX_PROFILES = [
         [
             'platform' => 'Windows',
             'user_agent_template' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:%d.0) Gecko/20100101 Firefox/%d.0',
@@ -144,17 +144,17 @@ class OlxHttpClient
         return $request;
     }
 
-    public function get(string $url, string $context = 'html', ?int $watcherId = null, string $logKey = 'OLX fetch error'): Response
+    public function get(string $url, string $context = 'html', ?int $watcherId = null, string $logKey = 'OLX fetch error', ?callable $onAttempt = null): Response
     {
-        return $this->request('GET', $url, context: $context, watcherId: $watcherId, logKey: $logKey);
+        return $this->request('GET', $url, context: $context, watcherId: $watcherId, logKey: $logKey, onAttempt: $onAttempt);
     }
 
     /**
      * @param  array<string, mixed>  $payload
      */
-    public function post(string $url, array $payload, string $context = 'json', ?int $watcherId = null, string $logKey = 'OLX fetch error'): Response
+    public function post(string $url, array $payload, string $context = 'json', ?int $watcherId = null, string $logKey = 'OLX fetch error', ?callable $onAttempt = null): Response
     {
-        return $this->request('POST', $url, payload: $payload, context: $context, watcherId: $watcherId, logKey: $logKey);
+        return $this->request('POST', $url, payload: $payload, context: $context, watcherId: $watcherId, logKey: $logKey, onAttempt: $onAttempt);
     }
 
     /**
@@ -167,6 +167,7 @@ class OlxHttpClient
         string $context = 'html',
         ?int $watcherId = null,
         string $logKey = 'OLX fetch error',
+        ?callable $onAttempt = null,
     ): Response {
         $response = null;
 
@@ -176,6 +177,20 @@ class OlxHttpClient
         }
 
         for ($attempt = 1; $attempt <= $this->maxRetries; $attempt++) {
+            $proxy = $this->proxyPool->next() ?? $this->proxy;
+            $this->lastProxy = $proxy;
+
+            if ($onAttempt !== null) {
+                $onAttempt($attempt, $proxy);
+            }
+
+            Log::debug('OLX fetch attempt', [
+                'attempt' => $attempt,
+                'max' => $this->maxRetries,
+                'proxy' => $proxy ?? 'direct',
+                'url' => $url,
+            ]);
+
             $fingerprint = $this->randomFingerprint($context);
             $request = $this->client($fingerprint['headers']);
 
@@ -186,14 +201,15 @@ class OlxHttpClient
             } catch (ConnectionException|RequestException $exception) {
                 $response = $exception instanceof RequestException
                     ? $exception->response
-                    : new Response(new PsrResponse(502));
+                    : new Response(new PsrResponse(\Symfony\Component\HttpFoundation\Response::HTTP_BAD_GATEWAY));
                 $logContext = [
                     ...$this->buildLogContext($response, $fingerprint, $url, $watcherId, $attempt),
                     'exception' => $exception->getMessage(),
+                    'proxy' => $proxy,
                 ];
 
-                if ($this->lastProxy !== null) {
-                    $this->proxyPool->forget($this->lastProxy);
+                if ($proxy !== null) {
+                    $this->proxyPool->forget($proxy);
                 }
 
                 if ($attempt < $this->maxRetries) {
@@ -214,6 +230,7 @@ class OlxHttpClient
                         'watcher' => $watcherId,
                         'url' => $url,
                         'attempt' => $attempt,
+                        'proxy' => $proxy,
                         'fingerprint' => $this->fingerprintSummary($fingerprint),
                     ]);
                 }
@@ -224,6 +241,10 @@ class OlxHttpClient
             $logContext = $this->buildLogContext($response, $fingerprint, $url, $watcherId, $attempt);
 
             if ($this->shouldRetry($response, $attempt)) {
+                if ($proxy !== null) {
+                    $this->proxyPool->forget($proxy);
+                }
+
                 Log::warning('OLX fetch blocked, retrying with new fingerprint', $logContext);
                 sleep($attempt * 2);
 
@@ -235,7 +256,7 @@ class OlxHttpClient
             return $response;
         }
 
-        return $response ?? new Response(new PsrResponse(500));
+        return $response ?? new Response(new PsrResponse(\Symfony\Component\HttpFoundation\Response::HTTP_INTERNAL_SERVER_ERROR));
     }
 
     /**
@@ -375,7 +396,8 @@ class OlxHttpClient
             return false;
         }
 
-        return in_array($response->status(), [403, 429, 503], true);
+        return in_array($response->status(), [403, 429, 503], true)
+            || $response->status() >= 500;
     }
 
     /**

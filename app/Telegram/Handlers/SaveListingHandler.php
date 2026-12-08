@@ -22,8 +22,10 @@ class SaveListingHandler
             'callback_data' => $bot->callbackQuery()?->data,
         ]);
 
+        $chatId = (string) $bot->chatId();
+
         $cached = Cache::get("olx_offer_{$olxId}")
-            ?? $this->fetchFromOlxApi((int) $olxId, (string) $bot->chatId());
+            ?? $this->fetchFromOlxApi((int) $olxId, $chatId);
 
         if ($cached === null) {
             $bot->answerCallbackQuery(text: '⌛ Дані оголошення недоступні.');
@@ -32,7 +34,6 @@ class SaveListingHandler
         }
 
         $offer = $cached['offer'];
-        $chatId = $cached['telegram_chat_id'];
 
         $savedAd = SavedAd::firstOrCreate(
             [

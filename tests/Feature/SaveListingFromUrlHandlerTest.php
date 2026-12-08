@@ -94,8 +94,9 @@ test('admin saves listing via inline /savelisting <short url>', function () {
 
     $reply = $bot->reply();
 
-    $reply->assertCalled('sendMessage');
-    $reply->assertReplyText('✅ Оголошення збережене.');
+    $reply->assertCalled('sendMessage', 2);
+    $reply->assertReplyText('🔄 Спроба 1: через проксі direct', 0);
+    $reply->assertReplyText('✅ Оголошення збережене.', 1);
 
     expect(SavedAd::where('source', 'manual')
         ->where('telegram_chat_id', (string) TEST_CHAT_ID)
@@ -125,8 +126,9 @@ test('admin saves listing via inline /savelisting <url> with query string', func
 
     $reply = $bot->reply();
 
-    $reply->assertCalled('sendMessage');
-    $reply->assertReplyText('✅ Оголошення збережене.');
+    $reply->assertCalled('sendMessage', 2);
+    $reply->assertReplyText('🔄 Спроба 1: через проксі direct', 0);
+    $reply->assertReplyText('✅ Оголошення збережене.', 1);
 });
 
 test('admin saves listing via inline /savelisting <url>', function () {
@@ -145,8 +147,9 @@ test('admin saves listing via inline /savelisting <url>', function () {
 
     $reply = $bot->reply();
 
-    $reply->assertCalled('sendMessage');
-    $reply->assertReplyText('✅ Оголошення збережене.');
+    $reply->assertCalled('sendMessage', 2);
+    $reply->assertReplyText('🔄 Спроба 1: через проксі direct', 0);
+    $reply->assertReplyText('✅ Оголошення збережене.', 1);
 
     expect(SavedAd::where('source', 'manual')
         ->where('telegram_chat_id', (string) TEST_CHAT_ID)
@@ -192,7 +195,7 @@ test('admin saves listing successfully', function () {
     $bot->reply();
     send($bot, LISTING_URL);
 
-    $bot->reply()->assertCalled('sendMessage');
+    $bot->reply()->assertCalled('sendMessage', 2);
 
     expect(SavedAd::where('source', 'manual')
         ->where('telegram_chat_id', (string) TEST_CHAT_ID)->count())->toBe(1);
@@ -223,7 +226,7 @@ test('duplicate manual save is rejected', function () {
     $bot->reply();
     send($bot, LISTING_URL);
 
-    $bot->reply()->assertCalled('sendMessage');
+    $bot->reply()->assertCalled('sendMessage', 2);
 
     expect(SavedAd::where('source', 'manual')
         ->where('telegram_chat_id', (string) TEST_CHAT_ID)->count())->toBe(1);
@@ -241,5 +244,53 @@ test('olx api failure returns not found message', function () {
     $bot->reply();
     send($bot, LISTING_URL);
 
-    $bot->reply()->assertCalled('sendMessage');
+    $reply = $bot->reply();
+    $reply->assertCalled('sendMessage', 3);
+    $reply->assertReplyText('❌ Оголошення не знайдено або недоступне.', 2);
+});
+
+test('admin saves listing via html scrape when api fails', function () {
+    /** @var FakeNutgram $bot */
+    $bot = app(Nutgram::class);
+
+    adminChatId();
+
+    Http::fake(function ($request) {
+        if (str_contains($request->url(), '/api/v1/offers/')) {
+            return Http::response([], 404);
+        }
+
+        return Http::response(
+            '<html><head><script type="application/ld+json">'
+            .'[{"@type":"Product","name":"Тестове оголошення","offers":{"price":10000},'
+            .'"image":["https://example.com/img1.jpg"]}]'
+            .'</script></head><body></body></html>',
+            200,
+        );
+    });
+
+    SavedAd::where('olx_id', EXPECTED_OLX_ID)
+        ->where('telegram_chat_id', (string) TEST_CHAT_ID)
+        ->delete();
+
+    send($bot, '/savelisting');
+    $bot->reply();
+    send($bot, LISTING_URL);
+
+    $reply = $bot->reply();
+    $reply->assertCalled('sendMessage', 3);
+    $reply->assertReplyText('🔄 Спроба 1: через проксі direct', 0);
+    $reply->assertReplyText('🧹 Перехід на фінальний крок: скрапінг HTML сторінки оголошення...', 1);
+    $reply->assertReplyText('✅ Оголошення збережене.', 2);
+
+    expect(SavedAd::where('source', 'manual')
+        ->where('telegram_chat_id', (string) TEST_CHAT_ID)
+        ->where('olx_id', EXPECTED_OLX_ID)->count())->toBe(1);
+
+    /** @var SavedAd $ad */
+    $ad = SavedAd::where('source', 'manual')->where('olx_id', EXPECTED_OLX_ID)->first();
+
+    expect($ad)->not->toBeNull()
+        ->and($ad->title)->toBe('Тестове оголошення')
+        ->and($ad->price)->toBe(10000);
 });

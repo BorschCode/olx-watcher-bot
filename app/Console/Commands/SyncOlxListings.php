@@ -17,6 +17,7 @@ use Nutgram\Laravel\Facades\Telegram;
 use SergiX44\Nutgram\Telegram\Types\Input\InputMediaPhoto;
 use SergiX44\Nutgram\Telegram\Types\Keyboard\InlineKeyboardButton;
 use SergiX44\Nutgram\Telegram\Types\Keyboard\InlineKeyboardMarkup;
+use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 class SyncOlxListings extends Command
 {
@@ -481,7 +482,7 @@ GRAPHQL;
             $apiError = $response->json('error') ?? $response->body();
             $status = $response->status();
 
-            if ($status === 429) {
+            if ($status === SymfonyResponse::HTTP_TOO_MANY_REQUESTS) {
                 $wait = $attempt * 10;
                 Log::warning('Auto.ria rate limit hit, retrying', [
                     'attempt' => $attempt,
