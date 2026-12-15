@@ -290,9 +290,14 @@ test('admin saves listing via html scrape when api fails', function () {
         return Http::response(
             '<html><head><script type="application/ld+json">'
             .'[{"@type":"Product","name":"Тестове оголошення","offers":{"price":10000},'
-            .'"image":["https://example.com/img1.jpg"]}]'
+            .'"image":['
+            .'"https://ireland.apollo.olxcdn.com/v1/files/img1-UA/image;s=100x75",'
+            .'"https://ireland.apollo.olxcdn.com/v1/files/img2-UA/image;s=100x75"'
+            .']}]'
             .'</script></head><body>'
-            .'https://ireland.apollo.olxcdn.com/v1/files/gallery2-UA/image;s={width}x{height}'
+            .'https://ireland.apollo.olxcdn.com/v1/files/img1-UA/image;s=644x461 '
+            .'https://ireland.apollo.olxcdn.com/v1/files/img1-UA/image;s=800x600 '
+            .'https://ireland.apollo.olxcdn.com/v1/files/img2-UA/image;s={width}x{height}'
             .'</body></html>',
             200,
         );
@@ -324,7 +329,7 @@ test('admin saves listing via html scrape when api fails', function () {
         ->and($ad->price)->toBe(10000)
         ->and($ad->phone)->toBe('+380671234567')
         ->and($ad->images)->toEqual([
-            'https://example.com/img1.jpg',
-            'https://ireland.apollo.olxcdn.com/v1/files/gallery2-UA/image;s=644x461',
+            'https://ireland.apollo.olxcdn.com/v1/files/img1-UA/image;s=644x461',
+            'https://ireland.apollo.olxcdn.com/v1/files/img2-UA/image;s=644x461',
         ]);
 });

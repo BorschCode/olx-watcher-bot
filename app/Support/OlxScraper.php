@@ -140,13 +140,12 @@ class OlxScraper
             $parsed = self::fromRegex($html);
         }
 
-        // Always enrich gallery images from CDN URLs embedded in the page HTML.
-        $cdnImages = self::extractCdnImages($html);
-        if ($cdnImages !== []) {
-            $parsed['images'] = array_values(array_unique([
-                ...$parsed['images'],
-                ...$cdnImages,
-            ]));
+        $parsed['images'] = self::normalizeImages($parsed['images']);
+
+        // CDN HTML embeds every size variant (and related-ad thumbs). Only use it
+        // when structured signals gave us no gallery images.
+        if ($parsed['images'] === []) {
+            $parsed['images'] = self::normalizeImages(self::extractCdnImages($html));
         }
 
         return $parsed;
@@ -167,10 +166,7 @@ class OlxScraper
             $matches,
         )) {
             foreach ($matches[0] as $raw) {
-                $url = stripcslashes($raw);
-                $url = html_entity_decode($url, ENT_QUOTES | ENT_HTML5);
-                $url = preg_replace('/;s=\{width\}x\{height\}/', ';s=644x461', $url) ?? $url;
-                $url = str_replace(['{width}x{height}', '{width}', '{height}'], ['644x461', '644', '461'], $url);
+                $url = self::normalizeImageUrl($raw);
 
                 if (str_contains($url, 'apollo.olxcdn.com') && str_contains($url, '/image')) {
                     $images[] = $url;
@@ -178,7 +174,57 @@ class OlxScraper
             }
         }
 
-        return array_values(array_unique($images));
+        return $images;
+    }
+
+    /**
+     * Keep one URL per photo (OLX repeats the same file at many sizes).
+     *
+     * @param  string[]  $images
+     * @return string[]
+     */
+    private static function normalizeImages(array $images): array
+    {
+        $unique = [];
+
+        foreach ($images as $image) {
+            if (! is_string($image) || $image === '') {
+                continue;
+            }
+
+            $normalized = self::normalizeImageUrl($image);
+            $key = self::imageDedupeKey($normalized) ?? $normalized;
+
+            if (! isset($unique[$key])) {
+                $unique[$key] = $normalized;
+            }
+        }
+
+        return array_values($unique);
+    }
+
+    private static function normalizeImageUrl(string $url): string
+    {
+        $url = stripcslashes($url);
+        $url = html_entity_decode($url, ENT_QUOTES | ENT_HTML5);
+        $url = preg_replace('#^(https?://[^/]+):443/#i', '$1/', $url) ?? $url;
+        $url = preg_replace('/;s=\{width\}x\{height\}/', ';s=644x461', $url) ?? $url;
+        $url = preg_replace('/;s=\d+x\d+/', ';s=644x461', $url) ?? $url;
+
+        return str_replace(
+            ['{width}x{height}', '{width}', '{height}'],
+            ['644x461', '644', '461'],
+            $url,
+        );
+    }
+
+    private static function imageDedupeKey(string $url): ?string
+    {
+        if (preg_match('#apollo\.olxcdn\.com(?::\d+)?/v1/files/([^/]+)/image#i', $url, $m)) {
+            return strtolower($m[1]);
+        }
+
+        return null;
     }
 
     /**
