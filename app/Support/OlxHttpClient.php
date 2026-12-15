@@ -69,7 +69,7 @@ class OlxHttpClient
         $this->proxy ??= config('services.olx.proxy');
         $this->proxyVerify = (bool) config('services.olx.proxy_verify', $this->proxyVerify);
         $this->maxRetries = (int) config('services.olx.fetch_retries', $this->maxRetries);
-        $this->proxyPool ??= new OlxProxyPool;
+        $this->proxyPool ??= app(OlxProxyPool::class);
     }
 
     /**
@@ -125,12 +125,28 @@ class OlxHttpClient
      */
     public function client(array $headers): PendingRequest
     {
+        return $this->buildRequest($headers, $this->resolveProxy());
+    }
+
+    private function resolveProxy(): ?string
+    {
+        if ($this->proxy !== null && $this->proxy !== '') {
+            return $this->proxy;
+        }
+
+        return $this->proxyPool->next();
+    }
+
+    /**
+     * @param  array<string, string>  $headers
+     */
+    private function buildRequest(array $headers, ?string $proxy): PendingRequest
+    {
         $request = Http::timeout((int) config('services.olx.timeout', 20))
             ->connectTimeout((int) config('services.olx.connect_timeout', 10))
             ->withHeaders($headers)
             ->withOptions(['version' => 2.0]);
 
-        $proxy = $this->proxyPool->next() ?? $this->proxy;
         $this->lastProxy = $proxy;
 
         if ($proxy !== null && $proxy !== '') {
@@ -177,7 +193,7 @@ class OlxHttpClient
         }
 
         for ($attempt = 1; $attempt <= $this->maxRetries; $attempt++) {
-            $proxy = $this->proxyPool->next() ?? $this->proxy;
+            $proxy = $this->resolveProxy();
             $this->lastProxy = $proxy;
 
             if ($onAttempt !== null) {
@@ -192,7 +208,7 @@ class OlxHttpClient
             ]);
 
             $fingerprint = $this->randomFingerprint($context);
-            $request = $this->client($fingerprint['headers']);
+            $request = $this->buildRequest($fingerprint['headers'], $proxy);
 
             try {
                 $response = $method === 'POST'

@@ -7,6 +7,7 @@ use App\Enums\WatcherSource;
 use App\Models\Listing;
 use App\Models\Watcher;
 use App\Support\OlxHttpClient;
+use App\Support\OlxScraper;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Http\Client\Response;
@@ -765,34 +766,7 @@ GRAPHQL;
     /** @return array<int, array<string, mixed>>|null */
     private function parsePrerenderedAds(string $html): ?array
     {
-        if (! preg_match('/window\.__PRERENDERED_STATE__\s*=\s*"/', $html, $matches, PREG_OFFSET_CAPTURE)) {
-            return null;
-        }
-
-        $quotePos = $matches[0][1] + strlen($matches[0][0]) - 1;
-
-        // Scan past the opening quote, respecting backslash escapes, to find the closing quote
-        $i = $quotePos + 1;
-        $len = strlen($html);
-        while ($i < $len) {
-            $c = $html[$i];
-            if ($c === '\\') {
-                $i += 2;
-            } elseif ($c === '"') {
-                break;
-            } else {
-                $i++;
-            }
-        }
-
-        $jsonStringLiteral = substr($html, $quotePos, $i - $quotePos + 1);
-        $innerJson = json_decode($jsonStringLiteral);
-
-        if (! is_string($innerJson)) {
-            return null;
-        }
-
-        $data = json_decode($innerJson, true);
+        $data = OlxScraper::extractPrerenderedState($html);
         $ads = $data['listing']['listing']['ads'] ?? null;
 
         if (! is_array($ads)) {
@@ -803,48 +777,10 @@ GRAPHQL;
             return [];
         }
 
-        return array_values(array_map(fn (array $ad): array => [
-            'id' => (int) ($ad['id'] ?? 0),
-            'title' => $ad['title'] ?? '',
-            'url' => $ad['url'] ?? '',
-            'created_time' => $ad['createdTime'] ?? null,
-            'last_refresh_time' => $ad['lastRefreshTime'] ?? null,
-            'price_valid_until' => $ad['validToTime'] ?? null,
-            'address' => $ad['address'] ?? null,
-            'areaServed' => $ad['areaServed'] ?? null,
-            'location' => $ad['location'] ?? null,
-            'city' => $ad['city'] ?? null,
-            'params' => $this->buildParamsFromPrerenderedAd($ad),
-            'photos' => array_map(
-                fn (string $url) => ['link' => $url],
-                $ad['photos'] ?? [],
-            ),
-        ], $ads));
-    }
-
-    /** @param  array<string, mixed>  $ad
-     * @return array<int, array<string, mixed>>
-     */
-    private function buildParamsFromPrerenderedAd(array $ad): array
-    {
-        $params = [];
-
-        if (isset($ad['price']['regularPrice']['value'])) {
-            $params[] = [
-                'key' => 'price',
-                'value' => ['value' => $ad['price']['regularPrice']['value']],
-            ];
-        }
-
-        foreach ($ad['params'] ?? [] as $param) {
-            if (! is_array($param) || ($param['key'] ?? '') === 'price') {
-                continue;
-            }
-
-            $params[] = $param;
-        }
-
-        return $params;
+        return array_values(array_map(
+            fn (array $ad): array => OlxScraper::normalizePrerenderedAd($ad),
+            $ads,
+        ));
     }
 
     private function decodeOlxIdFromUrl(string $url): int
@@ -1053,7 +989,7 @@ GRAPHQL;
 
     private function olxHttp(): OlxHttpClient
     {
-        return $this->olxHttp ??= new OlxHttpClient;
+        return $this->olxHttp ??= app(OlxHttpClient::class);
     }
 
     private function formatOfferDate(mixed $date): ?string
