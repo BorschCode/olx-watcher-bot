@@ -63,8 +63,10 @@ test('scrape olx listing extracts apollo cdn gallery images', function () {
         '*/api/v1/offers/*/limited-phones*' => Http::response(['data' => ['phones' => []]], 200),
         '*/api/v1/offers/*/phones*' => Http::response(['data' => ['phones' => []]], 200),
         'https://www.olx.ua/*' => Http::response(
-            '<html><head><meta property="og:image" content="https://ireland.apollo.olxcdn.com/v1/files/cover-UA/image;s=800x600"></head>'
-            .'<body>"https:\/\/ireland.apollo.olxcdn.com\/v1\/files\/gallery-UA\/image;s={width}x{height}"</body></html>',
+            '<html><head></head><body>'
+            .'"https:\/\/ireland.apollo.olxcdn.com\/v1\/files\/cover-UA\/image;s=800x600"'
+            .'"https:\/\/ireland.apollo.olxcdn.com\/v1\/files\/gallery-UA\/image;s={width}x{height}"'
+            .'</body></html>',
             200,
         ),
     ]);
@@ -74,8 +76,39 @@ test('scrape olx listing extracts apollo cdn gallery images', function () {
     $result = OlxScraper::scrapeOlxListing($client, 'https://www.olx.ua/d/uk/obyavlenie/test-ID11yI73.html');
 
     expect($result['images'])->toEqual([
-        'https://ireland.apollo.olxcdn.com/v1/files/cover-UA/image;s=800x600',
+        'https://ireland.apollo.olxcdn.com/v1/files/cover-UA/image;s=644x461',
         'https://ireland.apollo.olxcdn.com/v1/files/gallery-UA/image;s=644x461',
+    ]);
+});
+
+test('scrape olx listing dedupes the same photo at multiple sizes', function () {
+    Http::fake([
+        '*/api/v1/offers/*/limited-phones*' => Http::response(['data' => ['phones' => []]], 200),
+        '*/api/v1/offers/*/phones*' => Http::response(['data' => ['phones' => []]], 200),
+        'https://www.olx.ua/*' => Http::response(
+            '<html><head><script type="application/ld+json">'
+            .'[{"@type":"Product","name":"Квартира","offers":{"price":10000},'
+            .'"image":['
+            .'"https://ireland.apollo.olxcdn.com/v1/files/photo1-UA/image;s=100x75",'
+            .'"https://ireland.apollo.olxcdn.com/v1/files/photo2-UA/image;s=100x75"'
+            .']}]'
+            .'</script></head><body>'
+            .'https://ireland.apollo.olxcdn.com:443/v1/files/photo1-UA/image;s=644x461 '
+            .'https://ireland.apollo.olxcdn.com/v1/files/photo1-UA/image;s=800x600 '
+            .'https://ireland.apollo.olxcdn.com/v1/files/photo2-UA/image;s=1280x960 '
+            .'https://ireland.apollo.olxcdn.com/v1/files/photo2-UA/image;s={width}x{height}'
+            .'</body></html>',
+            200,
+        ),
+    ]);
+
+    $client = new OlxHttpClient(maxRetries: 1);
+
+    $result = OlxScraper::scrapeOlxListing($client, 'https://www.olx.ua/d/uk/obyavlenie/test-ID11yI73.html');
+
+    expect($result['images'])->toEqual([
+        'https://ireland.apollo.olxcdn.com/v1/files/photo1-UA/image;s=644x461',
+        'https://ireland.apollo.olxcdn.com/v1/files/photo2-UA/image;s=644x461',
     ]);
 });
 

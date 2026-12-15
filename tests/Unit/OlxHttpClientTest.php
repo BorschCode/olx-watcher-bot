@@ -370,6 +370,29 @@ test('proxy pool refreshes a missing list before selecting a proxy', function ()
     }
 });
 
+test('proxy pool refreshes an emptied list even when the file is recent', function () {
+    Http::fake([
+        'https://proxy-list.test/data.txt' => Http::response('http://5.45.126.128:8080'),
+        'https://www.olx.ua/uk/nedvizhimost/' => Http::response('<html>ok</html>', 200),
+    ]);
+
+    $path = tempnam(sys_get_temp_dir(), 'olx-proxies-');
+    file_put_contents($path, '');
+    touch($path, now()->getTimestamp());
+
+    try {
+        $pool = new OlxProxyPool(path: $path, sourceUrl: 'https://proxy-list.test/data.txt');
+
+        expect($pool->all())->toBe([])
+            ->and($pool->refreshIfStale())->toBe(1)
+            ->and($pool->next())->toBe('http://5.45.126.128:8080');
+    } finally {
+        if (is_file($path)) {
+            unlink($path);
+        }
+    }
+});
+
 test('refresh proxy command downloads the public list', function () {
     $pool = Mockery::mock(OlxProxyPool::class);
     $pool->shouldReceive('refreshIfStale')->andReturn(1);

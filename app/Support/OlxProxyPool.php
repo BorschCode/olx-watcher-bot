@@ -197,6 +197,14 @@ class OlxProxyPool
 
     public function refreshIfStale(): int
     {
+        // An emptied list (all dead proxies forgotten) must refresh even if the
+        // file mtime is recent — otherwise OLX requests stay on direct IP.
+        if ($this->all() === []) {
+            $this->proxies = null;
+
+            return $this->refresh();
+        }
+
         $lastModified = is_file($this->path) ? filemtime($this->path) : false;
 
         if ($lastModified !== false && $lastModified >= now()->subSeconds(self::REFRESH_INTERVAL_SECONDS)->getTimestamp()) {

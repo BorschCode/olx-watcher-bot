@@ -111,12 +111,14 @@ class SaveListingFromUrlHandler
             );
         };
 
+        // Same client as SyncOlxListings: free proxy pool + fingerprint retries.
         $client = new OlxHttpClient;
 
         $cached = Cache::get("olx_offer_{$olxId}")
-            ?? $this->fetchFromOlxApi((int) $olxId, $onAttempt);
+            ?? $this->fetchFromOlxApi($client, (int) $olxId, $onAttempt);
 
         $phone = null;
+        $phoneAttempted = false;
         $images = is_array($cached['images'] ?? null) ? $cached['images'] : [];
 
         // Photos + phone are the core of /savelisting.
@@ -131,6 +133,7 @@ class SaveListingFromUrlHandler
 
             $scraped = OlxScraper::scrapeOlxListing($client, $text);
             $phone = $scraped['phone'];
+            $phoneAttempted = true;
 
             if ($images === [] && $scraped['images'] !== []) {
                 $images = $scraped['images'];
@@ -159,7 +162,7 @@ class SaveListingFromUrlHandler
             }
         }
 
-        if ($phone === null) {
+        if (! $phoneAttempted) {
             $phone = OlxScraper::fetchOlxPhones($client, (int) $olxId);
         }
 
@@ -233,10 +236,10 @@ class SaveListingFromUrlHandler
     }
 
     /** @return array<string, mixed>|null */
-    private function fetchFromOlxApi(int $olxId, ?callable $onAttempt = null): ?array
+    private function fetchFromOlxApi(OlxHttpClient $client, int $olxId, ?callable $onAttempt = null): ?array
     {
         try {
-            $response = (new OlxHttpClient)->get(
+            $response = $client->get(
                 url: "https://www.olx.ua/api/v1/offers/{$olxId}",
                 context: 'json',
                 logKey: 'OLX API fetch failed in SaveListingFromUrlHandler',
