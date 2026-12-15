@@ -24,6 +24,7 @@ class SavedAdFactory extends Factory
             'telegram_chat_id' => fake()->numerify('chat-##########'),
             'title' => fake()->sentence(),
             'url' => fake()->url(),
+            'phone' => fake()->optional()->numerify('+380#########'),
             'price' => fake()->randomElement([null, 10000, 30000]),
             'track_price' => false,
             'watcher_id' => Watcher::factory()->create(['is_active' => true, 'telegram_chat_id' => 'chat-0000000000']),

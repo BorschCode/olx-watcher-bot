@@ -111,36 +111,56 @@ class SaveListingFromUrlHandler
             );
         };
 
+        $client = new OlxHttpClient;
+
         $cached = Cache::get("olx_offer_{$olxId}")
             ?? $this->fetchFromOlxApi((int) $olxId, $onAttempt);
 
-        if ($cached === null) {
-            $bot->sendMessage(
-                chat_id: $chatId,
-                text: '🧹 Перехід на фінальний крок: скрапінг HTML сторінки оголошення...',
-            );
+        $phone = null;
+        $images = is_array($cached['images'] ?? null) ? $cached['images'] : [];
 
-            $scraped = OlxScraper::scrapeOlxListing(new OlxHttpClient, $text);
-
-            if ($scraped['title'] === null && $scraped['price'] === null && $scraped['images'] === []) {
-                Log::warning('SaveListingFromUrlHandler: OLX HTML scrape returned nothing', [
-                    'olx_id' => $olxId,
-                    'url' => $text,
-                ]);
-
-                $bot->sendMessage(text: '❌ Оголошення не знайдено або недоступне.');
-
-                return;
+        // Photos + phone are the core of /savelisting.
+        // Scrape HTML when the offer API fails or returns no gallery images.
+        if ($cached === null || $images === []) {
+            if ($cached === null) {
+                $bot->sendMessage(
+                    chat_id: $chatId,
+                    text: '🧹 Перехід на фінальний крок: скрапінг HTML сторінки оголошення...',
+                );
             }
 
-            $cached = [
-                'offer' => [
-                    'title' => $scraped['title'],
-                    'url' => $text,
-                ],
-                'price' => $scraped['price'],
-                'images' => $scraped['images'],
-            ];
+            $scraped = OlxScraper::scrapeOlxListing($client, $text);
+            $phone = $scraped['phone'];
+
+            if ($images === [] && $scraped['images'] !== []) {
+                $images = $scraped['images'];
+            }
+
+            if ($cached === null) {
+                if ($scraped['title'] === null && $scraped['price'] === null && $images === [] && $phone === null) {
+                    Log::warning('SaveListingFromUrlHandler: OLX HTML scrape returned nothing', [
+                        'olx_id' => $olxId,
+                        'url' => $text,
+                    ]);
+
+                    $bot->sendMessage(text: '❌ Оголошення не знайдено або недоступне.');
+
+                    return;
+                }
+
+                $cached = [
+                    'offer' => [
+                        'title' => $scraped['title'],
+                        'url' => $text,
+                    ],
+                    'price' => $scraped['price'],
+                    'images' => $images,
+                ];
+            }
+        }
+
+        if ($phone === null) {
+            $phone = OlxScraper::fetchOlxPhones($client, (int) $olxId);
         }
 
         $offer = $cached['offer'];
@@ -154,8 +174,9 @@ class SaveListingFromUrlHandler
             [
                 'title' => $offer['title'] ?? '',
                 'url' => $offer['url'] ?? $text,
+                'phone' => $phone,
                 'price' => $cached['price'],
-                'images' => $cached['images'] ?: null,
+                'images' => $images !== [] ? $images : null,
                 'published_at' => $this->parseDate($offer['created_time'] ?? null),
                 'refreshed_at' => $this->parseDate($offer['last_refresh_time'] ?? $offer['lastRefreshTime'] ?? null),
                 'valid_until' => $this->parseDate($offer['price_valid_until'] ?? $offer['validToTime'] ?? null),
@@ -172,9 +193,16 @@ class SaveListingFromUrlHandler
             'olx_id' => $olxId,
             'telegram_chat_id' => $bot->chatId(),
             'saved_ad_id' => $savedAd->id,
+            'images_count' => is_array($savedAd->images) ? count($savedAd->images) : 0,
+            'has_phone' => filled($savedAd->phone),
         ]);
 
-        $bot->sendMessage(text: '✅ Оголошення збережене.');
+        $photoLabel = is_array($savedAd->images) && $savedAd->images !== []
+            ? count($savedAd->images).' фото'
+            : 'без фото';
+        $phoneLabel = filled($savedAd->phone) ? $savedAd->phone : 'телефон не знайдено';
+
+        $bot->sendMessage(text: "✅ Оголошення збережене ({$photoLabel}, {$phoneLabel}).");
     }
 
     private function extractOlxId(string $text): ?int
