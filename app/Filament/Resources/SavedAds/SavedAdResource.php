@@ -51,6 +51,11 @@ class SavedAdResource extends Resource
                     ->label('Ціна')
                     ->formatStateUsing(fn (?int $state): string => $state ? number_format($state, 0, '.', ' ').' грн' : '—'),
 
+                TextEntry::make('phone')
+                    ->label('Телефон')
+                    ->copyable()
+                    ->placeholder('—'),
+
                 TextEntry::make('telegram_chat_id')
                     ->label('Telegram Chat ID'),
 
@@ -103,6 +108,12 @@ class SavedAdResource extends Resource
                     ->label('Ціна')
                     ->formatStateUsing(fn (?int $state): string => $state ? number_format($state, 0, '.', ' ').' грн' : '—')
                     ->sortable(),
+
+                TextColumn::make('phone')
+                    ->label('Телефон')
+                    ->searchable()
+                    ->copyable()
+                    ->placeholder('—'),
 
                 ToggleColumn::make('track_price')
                     ->label('Відстежувати ціну')

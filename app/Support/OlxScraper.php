@@ -30,12 +30,14 @@ class OlxScraper
     }
 
     /**
-     * Scrape OLX HTML listing page for title, price, images.
+     * Scrape OLX HTML listing page for title, price, images and phone.
      *
-     * @return array{title: string|null, price: int|null, images: string[]}
+     * @return array{title: string|null, price: int|null, images: string[], phone: string|null}
      */
     public static function scrapeOlxListing(OlxHttpClient $client, string $url): array
     {
+        $olxId = self::scrapeListingUrl($url)['olx_id'];
+
         try {
             $response = $client->get(
                 url: $url,
@@ -50,18 +52,75 @@ class OlxScraper
                     'body_length' => strlen($response->body() ?? ''),
                 ]);
 
-                return ['title' => null, 'price' => null, 'images' => []];
+                return ['title' => null, 'price' => null, 'images' => [], 'phone' => null];
             }
 
-            return self::parseHtml((string) $response->body());
+            $parsed = self::parseHtml((string) $response->body());
+
+            // Phone numbers are revealed via a separate OLX endpoint.
+            $phone = $olxId !== null
+                ? self::fetchOlxPhones($client, $olxId)
+                : null;
+
+            return array_merge($parsed, ['phone' => $phone]);
         } catch (\Throwable $e) {
             Log::warning('OLX HTML scrape threw', [
                 'url' => $url,
                 'error' => $e->getMessage(),
             ]);
 
-            return ['title' => null, 'price' => null, 'images' => []];
+            return ['title' => null, 'price' => null, 'images' => [], 'phone' => null];
         }
+    }
+
+    /**
+     * Fetch revealed phone numbers for an offer from OLX.
+     *
+     * Tries both limited-phones and phones endpoints used by OLX frontends.
+     *
+     * @return string|null First phone number, or null when unavailable.
+     */
+    public static function fetchOlxPhones(OlxHttpClient $client, int $olxId): ?string
+    {
+        $endpoints = [
+            "https://www.olx.ua/api/v1/offers/{$olxId}/limited-phones/",
+            "https://www.olx.ua/api/v1/offers/{$olxId}/phones/",
+        ];
+
+        foreach ($endpoints as $url) {
+            try {
+                $response = $client->get(
+                    url: $url,
+                    context: 'json',
+                    logKey: 'OLX phones fetch failed',
+                );
+
+                if (! $response->successful()) {
+                    continue;
+                }
+
+                $data = $response->json();
+                $phones = $data['data']['phones'] ?? $data['phones'] ?? null;
+
+                if (! is_array($phones) || $phones === []) {
+                    continue;
+                }
+
+                foreach ($phones as $phone) {
+                    if (is_string($phone) && $phone !== '') {
+                        return $phone;
+                    }
+                }
+            } catch (\Throwable $e) {
+                Log::warning('OLX phones fetch threw', [
+                    'olx_id' => $olxId,
+                    'url' => $url,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -71,16 +130,55 @@ class OlxScraper
     {
         // JSON-LD Product offers the cleanest structured signal on OLX HTML pages.
         $jsonLd = self::extractJsonLd($html);
+        $parsed = ['title' => null, 'price' => null, 'images' => []];
 
         if (is_array($jsonLd)) {
             $parsed = self::fromJsonLd($jsonLd);
+        }
 
-            if ($parsed['title'] !== null || $parsed['price'] !== null || $parsed['images'] !== []) {
-                return $parsed;
+        if ($parsed['title'] === null && $parsed['price'] === null && $parsed['images'] === []) {
+            $parsed = self::fromRegex($html);
+        }
+
+        // Always enrich gallery images from CDN URLs embedded in the page HTML.
+        $cdnImages = self::extractCdnImages($html);
+        if ($cdnImages !== []) {
+            $parsed['images'] = array_values(array_unique([
+                ...$parsed['images'],
+                ...$cdnImages,
+            ]));
+        }
+
+        return $parsed;
+    }
+
+    /**
+     * Collect OLX CDN image URLs from raw HTML (gallery photos).
+     *
+     * @return string[]
+     */
+    private static function extractCdnImages(string $html): array
+    {
+        $images = [];
+
+        if (preg_match_all(
+            '/https?:\\\\?\/\\\\?\/[^"\'\s<>]*apollo\.olxcdn\.com[^"\'\s<>]*/i',
+            $html,
+            $matches,
+        )) {
+            foreach ($matches[0] as $raw) {
+                $url = stripcslashes($raw);
+                $url = html_entity_decode($url, ENT_QUOTES | ENT_HTML5);
+                $url = preg_replace('/;s=\{width\}x\{height\}/', ';s=644x461', $url) ?? $url;
+                $url = str_replace(['{width}x{height}', '{width}', '{height}'], ['644x461', '644', '461'], $url);
+
+                if (str_contains($url, 'apollo.olxcdn.com') && str_contains($url, '/image')) {
+                    $images[] = $url;
+                }
             }
         }
 
-        return self::fromRegex($html);
+        return array_values(array_unique($images));
     }
 
     /**
@@ -265,10 +363,11 @@ class OlxScraper
 
         $images = [];
 
-        if (preg_match_all('/<link[^>]*rel=["\']canonical["\'][^>]*href=["\']([^"\']+)["\']/i', $html, $links)) {
-            foreach ($links[1] as $link) {
-                if (str_contains($link, 'olx.ua')) {
-                    $images[] = $link;
+        // og:image / twitter:image meta tags are the most reliable image signals in OLX HTML.
+        if (preg_match_all('/<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\'][^>]+content=["\']([^"\']+)["\']/i', $html, $metaImages)) {
+            foreach ($metaImages[1] as $image) {
+                if (str_contains($image, 'http')) {
+                    $images[] = $image;
                 }
             }
         }

@@ -30,7 +30,22 @@ function listingPayload(): array
         ],
         'title' => 'Тестове оголошення',
         'url' => LISTING_URL,
+        'photos' => [
+            ['link' => 'https://ireland.apollo.olxcdn.com/v1/files/test1-UA/image;s={width}x{height}'],
+            ['link' => 'https://ireland.apollo.olxcdn.com/v1/files/test2-UA/image;s={width}x{height}'],
+        ],
     ];
+}
+
+function fakeOlxOfferWithPhone(array $offer = []): void
+{
+    $payload = $offer === [] ? listingPayload() : $offer;
+
+    Http::fake([
+        '*/api/v1/offers/*/limited-phones*' => Http::response(['data' => ['phones' => ['+380501112233']]], 200),
+        '*/api/v1/offers/*/phones*' => Http::response(['data' => ['phones' => ['+380501112233']]], 200),
+        '*olx.ua/api/v1/offers/*' => Http::response(['data' => $payload], 200),
+    ]);
 }
 
 beforeEach(function () {
@@ -84,7 +99,7 @@ test('admin saves listing via inline /savelisting <short url>', function () {
 
     adminChatId();
 
-    Http::fake(['*olx.ua*' => Http::response(['data' => listingPayload()], 200)]);
+    fakeOlxOfferWithPhone();
 
     SavedAd::where('olx_id', SHORT_EXPECTED_OLX_ID)
         ->where('telegram_chat_id', (string) TEST_CHAT_ID)
@@ -96,7 +111,7 @@ test('admin saves listing via inline /savelisting <short url>', function () {
 
     $reply->assertCalled('sendMessage', 2);
     $reply->assertReplyText('🔄 Спроба 1: через проксі direct', 0);
-    $reply->assertReplyText('✅ Оголошення збережене.', 1);
+    $reply->assertReplyText('✅ Оголошення збережене (2 фото, +380501112233).', 1);
 
     expect(SavedAd::where('source', 'manual')
         ->where('telegram_chat_id', (string) TEST_CHAT_ID)
@@ -107,7 +122,9 @@ test('admin saves listing via inline /savelisting <short url>', function () {
 
     expect($ad)->not->toBeNull()
         ->and($ad->title)->toBe('Тестове оголошення')
-        ->and($ad->price)->toBe(10000);
+        ->and($ad->price)->toBe(10000)
+        ->and($ad->phone)->toBe('+380501112233')
+        ->and($ad->images)->toHaveCount(2);
 });
 
 test('admin saves listing via inline /savelisting <url> with query string', function () {
@@ -116,7 +133,7 @@ test('admin saves listing via inline /savelisting <url> with query string', func
 
     adminChatId();
 
-    Http::fake(['*olx.ua*' => Http::response(['data' => listingPayload()], 200)]);
+    fakeOlxOfferWithPhone();
 
     SavedAd::where('olx_id', INLINE_EXPECTED_OLX_ID)
         ->where('telegram_chat_id', (string) TEST_CHAT_ID)
@@ -128,7 +145,7 @@ test('admin saves listing via inline /savelisting <url> with query string', func
 
     $reply->assertCalled('sendMessage', 2);
     $reply->assertReplyText('🔄 Спроба 1: через проксі direct', 0);
-    $reply->assertReplyText('✅ Оголошення збережене.', 1);
+    $reply->assertReplyText('✅ Оголошення збережене (2 фото, +380501112233).', 1);
 });
 
 test('admin saves listing via inline /savelisting <url>', function () {
@@ -137,7 +154,7 @@ test('admin saves listing via inline /savelisting <url>', function () {
 
     adminChatId();
 
-    Http::fake(['*olx.ua*' => Http::response(['data' => listingPayload()], 200)]);
+    fakeOlxOfferWithPhone();
 
     SavedAd::where('olx_id', INLINE_EXPECTED_OLX_ID)
         ->where('telegram_chat_id', (string) TEST_CHAT_ID)
@@ -149,7 +166,7 @@ test('admin saves listing via inline /savelisting <url>', function () {
 
     $reply->assertCalled('sendMessage', 2);
     $reply->assertReplyText('🔄 Спроба 1: через проксі direct', 0);
-    $reply->assertReplyText('✅ Оголошення збережене.', 1);
+    $reply->assertReplyText('✅ Оголошення збережене (2 фото, +380501112233).', 1);
 
     expect(SavedAd::where('source', 'manual')
         ->where('telegram_chat_id', (string) TEST_CHAT_ID)
@@ -160,7 +177,9 @@ test('admin saves listing via inline /savelisting <url>', function () {
 
     expect($ad)->not->toBeNull()
         ->and($ad->title)->toBe('Тестове оголошення')
-        ->and($ad->price)->toBe(10000);
+        ->and($ad->price)->toBe(10000)
+        ->and($ad->phone)->toBe('+380501112233')
+        ->and($ad->images)->toHaveCount(2);
 });
 
 test('non-admin inline /savelisting <url> is rejected', function () {
@@ -171,7 +190,7 @@ test('non-admin inline /savelisting <url> is rejected', function () {
     /** @var FakeNutgram $bot */
     $bot = app(Nutgram::class);
 
-    Http::fake(['*olx.ua*' => Http::response(['data' => listingPayload()], 200)]);
+    fakeOlxOfferWithPhone();
 
     send($bot, '/savelisting '.INLINE_LISTING_URL);
 
@@ -189,7 +208,7 @@ test('admin saves listing successfully', function () {
 
     adminChatId();
 
-    Http::fake(['*olx.ua*' => Http::response(['data' => listingPayload()], 200)]);
+    fakeOlxOfferWithPhone();
 
     send($bot, '/savelisting');
     $bot->reply();
@@ -205,7 +224,9 @@ test('admin saves listing successfully', function () {
 
     expect($ad->olx_id)->toBe(EXPECTED_OLX_ID)
         ->and($ad->title)->toBe('Тестове оголошення')
-        ->and($ad->price)->toBe(10000);
+        ->and($ad->price)->toBe(10000)
+        ->and($ad->phone)->toBe('+380501112233')
+        ->and($ad->images)->toHaveCount(2);
 });
 
 test('duplicate manual save is rejected', function () {
@@ -214,7 +235,7 @@ test('duplicate manual save is rejected', function () {
 
     adminChatId();
 
-    Http::fake(['*olx.ua*' => Http::response(['data' => listingPayload()], 200)]);
+    fakeOlxOfferWithPhone();
 
     SavedAd::factory()->create([
         'olx_id' => EXPECTED_OLX_ID,
@@ -256,7 +277,13 @@ test('admin saves listing via html scrape when api fails', function () {
     adminChatId();
 
     Http::fake(function ($request) {
-        if (str_contains($request->url(), '/api/v1/offers/')) {
+        $url = $request->url();
+
+        if (str_contains($url, '/limited-phones') || str_contains($url, '/phones')) {
+            return Http::response(['data' => ['phones' => ['+380671234567']]], 200);
+        }
+
+        if (preg_match('#/api/v1/offers/\d+/?$#', parse_url($url, PHP_URL_PATH) ?? '')) {
             return Http::response([], 404);
         }
 
@@ -264,7 +291,9 @@ test('admin saves listing via html scrape when api fails', function () {
             '<html><head><script type="application/ld+json">'
             .'[{"@type":"Product","name":"Тестове оголошення","offers":{"price":10000},'
             .'"image":["https://example.com/img1.jpg"]}]'
-            .'</script></head><body></body></html>',
+            .'</script></head><body>'
+            .'https://ireland.apollo.olxcdn.com/v1/files/gallery2-UA/image;s={width}x{height}'
+            .'</body></html>',
             200,
         );
     });
@@ -281,7 +310,7 @@ test('admin saves listing via html scrape when api fails', function () {
     $reply->assertCalled('sendMessage', 3);
     $reply->assertReplyText('🔄 Спроба 1: через проксі direct', 0);
     $reply->assertReplyText('🧹 Перехід на фінальний крок: скрапінг HTML сторінки оголошення...', 1);
-    $reply->assertReplyText('✅ Оголошення збережене.', 2);
+    $reply->assertReplyText('✅ Оголошення збережене (2 фото, +380671234567).', 2);
 
     expect(SavedAd::where('source', 'manual')
         ->where('telegram_chat_id', (string) TEST_CHAT_ID)
@@ -292,5 +321,10 @@ test('admin saves listing via html scrape when api fails', function () {
 
     expect($ad)->not->toBeNull()
         ->and($ad->title)->toBe('Тестове оголошення')
-        ->and($ad->price)->toBe(10000);
+        ->and($ad->price)->toBe(10000)
+        ->and($ad->phone)->toBe('+380671234567')
+        ->and($ad->images)->toEqual([
+            'https://example.com/img1.jpg',
+            'https://ireland.apollo.olxcdn.com/v1/files/gallery2-UA/image;s=644x461',
+        ]);
 });

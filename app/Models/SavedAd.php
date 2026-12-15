@@ -19,6 +19,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string $url
  * @property int|null $price
  * @property string[]|null $images
+ * @property string|null $phone
  * @property bool $track_price
  * @property CarbonImmutable|null $published_at
  * @property CarbonImmutable|null $refreshed_at
@@ -47,6 +48,7 @@ class SavedAd extends Model
         'telegram_chat_id',
         'title',
         'url',
+        'phone',
         'price',
         'images',
         'published_at',
@@ -60,6 +62,7 @@ class SavedAd extends Model
         return [
             'olx_id' => 'integer',
             'price' => 'integer',
+            'phone' => 'string',
             'images' => 'array',
             'published_at' => 'immutable_datetime',
             'refreshed_at' => 'immutable_datetime',
