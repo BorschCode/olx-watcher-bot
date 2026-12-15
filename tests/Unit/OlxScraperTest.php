@@ -133,3 +133,45 @@ test('fetch olx phones tries limited-phones endpoint', function () {
 
     expect(OlxScraper::fetchOlxPhones($client, 123))->toBe('+380991112233');
 });
+
+test('scrape olx offer parses prerendered state using standard parser logic', function () {
+    $prerenderedState = json_encode([
+        'ad' => [
+            'ad' => [
+                'id' => 943274040,
+                'title' => 'Будинок Гостомель',
+                'url' => 'https://www.olx.ua/d/uk/obyavlenie/budinok-ID11PSFq.html',
+                'createdTime' => '2026-12-01T10:00:00+02:00',
+                'lastRefreshTime' => '2026-12-05T12:00:00+02:00',
+                'validToTime' => '2026-12-31T10:00:00+02:00',
+                'price' => ['regularPrice' => ['value' => 95000]],
+                'photos' => [
+                    'https://ireland.apollo.olxcdn.com/v1/files/pre1-UA/image;s={width}x{height}',
+                    'https://ireland.apollo.olxcdn.com/v1/files/pre2-UA/image;s=1280x960',
+                ],
+                'contact' => ['phone' => '+380671112233'],
+            ],
+        ],
+    ]);
+
+    $html = '<html><body><script>window.__PRERENDERED_STATE__ = '.json_encode($prerenderedState).';</script></body></html>';
+
+    Http::fake([
+        'https://www.olx.ua/*' => Http::response($html, 200),
+    ]);
+
+    $client = new OlxHttpClient(maxRetries: 1);
+    $result = OlxScraper::scrapeOlxOffer($client, 'https://www.olx.ua/d/uk/obyavlenie/budinok-ID11PSFq.html');
+
+    expect($result)->not->toBeNull()
+        ->and($result['offer']['title'])->toBe('Будинок Гостомель')
+        ->and($result['offer']['created_time'])->toBe('2026-12-01T10:00:00+02:00')
+        ->and($result['offer']['last_refresh_time'])->toBe('2026-12-05T12:00:00+02:00')
+        ->and($result['offer']['price_valid_until'])->toBe('2026-12-31T10:00:00+02:00')
+        ->and($result['price'])->toBe(95000)
+        ->and($result['phone'])->toBe('+380671112233')
+        ->and($result['images'])->toEqual([
+            'https://ireland.apollo.olxcdn.com/v1/files/pre1-UA/image;s=644x461',
+            'https://ireland.apollo.olxcdn.com/v1/files/pre2-UA/image;s=644x461',
+        ]);
+});

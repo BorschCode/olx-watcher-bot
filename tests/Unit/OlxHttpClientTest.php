@@ -125,7 +125,7 @@ test('applies configured proxy to outgoing requests', function () {
 test('OLX client rotates pool proxies between attempts', function () {
     $path = tempnam(sys_get_temp_dir(), 'olx-proxies-');
     file_put_contents($path, implode(PHP_EOL, [
-        'socks5://149.62.186.244:1080',
+        'https://149.62.186.244:8443',
         'http://5.45.126.128:8080',
     ]));
 
@@ -155,7 +155,7 @@ test('OLX client rotates pool proxies between attempts', function () {
             1,
         );
 
-        expect($firstOptions['proxy'])->toBe('socks5://149.62.186.244:1080')
+        expect($firstOptions['proxy'])->toBe('https://149.62.186.244:8443')
             ->and($secondOptions['proxy'])->toBe('http://5.45.126.128:8080')
             ->and($context['proxy'])->toBe('5.45.126.128:8080');
     } finally {
@@ -165,22 +165,28 @@ test('OLX client rotates pool proxies between attempts', function () {
     }
 });
 
-test('proxy pool rotates valid mixed-protocol endpoints', function () {
+test('proxy pool rotates valid http/https endpoints and rejects socks proxies', function () {
     $path = tempnam(sys_get_temp_dir(), 'olx-proxies-');
     file_put_contents($path, implode(PHP_EOL, [
         '# refreshed proxy list',
         'socks5://149.62.186.244:1080',
+        'socks4://149.62.186.245:1080',
+        'https://149.62.186.244:8443',
         'not-a-proxy',
         'http://5.45.126.128:8080',
-        'socks5://149.62.186.244:1080',
+        'https://149.62.186.244:8443',
     ]));
 
     try {
         $pool = new OlxProxyPool(path: $path);
 
-        expect($pool->next())->toBe('socks5://149.62.186.244:1080')
+        expect($pool->all())->toBe([
+            'https://149.62.186.244:8443',
+            'http://5.45.126.128:8080',
+        ])
+            ->and($pool->next())->toBe('https://149.62.186.244:8443')
             ->and($pool->next())->toBe('http://5.45.126.128:8080')
-            ->and($pool->next())->toBe('socks5://149.62.186.244:1080');
+            ->and($pool->next())->toBe('https://149.62.186.244:8443');
     } finally {
         if (is_file($path)) {
             unlink($path);
@@ -192,6 +198,7 @@ test('proxy pool refresh replaces its list with valid downloaded endpoints', fun
     Http::fake([
         'https://proxy-list.test/data.txt' => Http::response(implode(PHP_EOL, [
             'socks5://149.62.186.244:1080',
+            'https://149.62.186.244:8443',
             'invalid',
             'http://5.45.126.128:8080',
         ])),
@@ -209,7 +216,7 @@ test('proxy pool refresh replaces its list with valid downloaded endpoints', fun
         $kept = file($path, FILE_IGNORE_NEW_LINES);
 
         expect($kept)->toHaveCount(2)
-            ->and($kept)->toContain('socks5://149.62.186.244:1080')
+            ->and($kept)->toContain('https://149.62.186.244:8443')
             ->and($kept)->toContain('http://5.45.126.128:8080');
 
         Http::assertSentCount(3);
@@ -223,7 +230,7 @@ test('proxy pool refresh replaces its list with valid downloaded endpoints', fun
 test('proxy pool refresh retains only proxies that can reach OLX', function () {
     Http::fake([
         'https://proxy-list.test/data.txt' => Http::response(implode(PHP_EOL, [
-            'socks5://149.62.186.244:1080',
+            'https://149.62.186.244:8443',
             'http://5.45.126.128:8080',
         ])),
         'https://www.olx.ua/uk/nedvizhimost/' => Http::sequence()
@@ -243,7 +250,7 @@ test('proxy pool refresh retains only proxies that can reach OLX', function () {
 
         expect($kept)->toHaveCount(1)
             ->and($kept[0])->toBeIn([
-                'socks5://149.62.186.244:1080',
+                'https://149.62.186.244:8443',
                 'http://5.45.126.128:8080',
             ]);
     } finally {
@@ -560,7 +567,7 @@ test('client refreshes proxy pool and rotates proxies on first fetch when no sta
 
     $path = sys_get_temp_dir().'/olx-proxies-'.uniqid().'.txt';
     file_put_contents($path, implode(PHP_EOL, [
-        'socks5://149.62.186.244:1080',
+        'https://149.62.186.244:8443',
         'http://5.45.126.128:8080',
     ]));
 
@@ -583,8 +590,54 @@ test('client refreshes proxy pool and rotates proxies on first fetch when no sta
         $second = $reflectLastProxy();
 
         expect([$first, $second])->toHaveCount(2)
-            ->and([$first, $second])->toContain('socks5://149.62.186.244:1080')
+            ->and([$first, $second])->toContain('https://149.62.186.244:8443')
             ->and([$first, $second])->toContain('http://5.45.126.128:8080');
+    } finally {
+        if (is_file($path)) {
+            unlink($path);
+        }
+    }
+});
+
+test('OLX client consumes one proxy per attempt and reports the actual proxy used', function () {
+    $path = tempnam(sys_get_temp_dir(), 'olx-proxies-');
+    file_put_contents($path, implode(PHP_EOL, [
+        'http://10.0.0.1:8080',
+        'http://10.0.0.2:8080',
+        'http://10.0.0.3:8080',
+    ]));
+
+    $attempted = [];
+
+    Http::fake([
+        'https://www.olx.ua/offer' => Http::sequence()
+            ->push('blocked', 403)
+            ->push('<html>ok</html>', 200),
+    ]);
+
+    try {
+        $pool = new OlxProxyPool(path: $path);
+        $client = new OlxHttpClient(maxRetries: 3, proxyPool: $pool);
+
+        $response = $client->get(
+            'https://www.olx.ua/offer',
+            onAttempt: function (int $attempt, ?string $proxy) use (&$attempted): void {
+                $attempted[$attempt] = $proxy;
+            },
+        );
+
+        $reflectLastProxy = (new ReflectionProperty($client, 'lastProxy'))->getValue($client);
+
+        expect($response->successful())->toBeTrue()
+            ->and($attempted)->toBe([
+                1 => 'http://10.0.0.1:8080',
+                2 => 'http://10.0.0.3:8080',
+            ])
+            ->and($reflectLastProxy)->toBe('http://10.0.0.3:8080')
+            ->and($pool->all())->toBe([
+                'http://10.0.0.2:8080',
+                'http://10.0.0.3:8080',
+            ]);
     } finally {
         if (is_file($path)) {
             unlink($path);

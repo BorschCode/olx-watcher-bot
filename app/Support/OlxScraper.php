@@ -2,15 +2,24 @@
 
 namespace App\Support;
 
+use App\Models\Listing;
 use Illuminate\Support\Facades\Log;
 
 class OlxScraper
 {
     private const string LISTING_URL_PATTERN = '/^https?:\/\/(www\.)?olx\.ua\/(?:d\/uk\/)?obyavlenie\/[^\/]*-ID([A-Za-z0-9]+)\.html/';
 
+    private const string SHORT_LISTING_URL_PATTERN = '/^https?:\/\/(www\.)?olx\.ua\/uk\/(\d+)\/?(?:\?.*)?$/';
+
     /** @return array{url: string, olx_id: int|null} */
     public static function scrapeListingUrl(string $url): array
     {
+        if (preg_match(self::SHORT_LISTING_URL_PATTERN, $url, $m)) {
+            $id = (int) $m[2];
+
+            return ['url' => $url, 'olx_id' => $id > 0 ? $id : null];
+        }
+
         if (! preg_match(self::LISTING_URL_PATTERN, $url, $m)) {
             return ['url' => $url, 'olx_id' => null];
         }
@@ -36,7 +45,33 @@ class OlxScraper
      */
     public static function scrapeOlxListing(OlxHttpClient $client, string $url): array
     {
-        $olxId = self::scrapeListingUrl($url)['olx_id'];
+        $scraped = self::scrapeOlxOffer($client, $url);
+
+        if ($scraped === null) {
+            return ['title' => null, 'price' => null, 'images' => [], 'phone' => null];
+        }
+
+        return [
+            'title' => $scraped['offer']['title'] ?? null,
+            'price' => $scraped['price'],
+            'images' => $scraped['images'],
+            'phone' => $scraped['phone'],
+        ];
+    }
+
+    /**
+     * Scrape OLX HTML listing page and return a normalized offer payload matching SyncOlxListings.
+     *
+     * @return array{
+     *     offer: array<string, mixed>,
+     *     price: int|null,
+     *     images: string[],
+     *     phone: string|null,
+     * }|null
+     */
+    public static function scrapeOlxOffer(OlxHttpClient $client, string $url, ?int $olxId = null): ?array
+    {
+        $olxId ??= self::scrapeListingUrl($url)['olx_id'];
 
         try {
             $response = $client->get(
@@ -52,25 +87,150 @@ class OlxScraper
                     'body_length' => strlen($response->body() ?? ''),
                 ]);
 
-                return ['title' => null, 'price' => null, 'images' => [], 'phone' => null];
+                return null;
             }
 
             $parsed = self::parseHtml((string) $response->body());
 
-            // Phone numbers are revealed via a separate OLX endpoint.
-            $phone = $olxId !== null
+            // Phone numbers are revealed via a separate OLX endpoint when absent from HTML state.
+            $phone = $parsed['phone'] ?? ($olxId !== null
                 ? self::fetchOlxPhones($client, $olxId)
-                : null;
+                : null);
 
-            return array_merge($parsed, ['phone' => $phone]);
+            if (
+                $parsed['title'] === null
+                && $parsed['price'] === null
+                && $parsed['images'] === []
+                && $phone === null
+            ) {
+                return null;
+            }
+
+            return [
+                'offer' => [
+                    'title' => $parsed['title'],
+                    'url' => $parsed['url'] ?? $url,
+                    'created_time' => $parsed['created_time'],
+                    'last_refresh_time' => $parsed['last_refresh_time'],
+                    'price_valid_until' => $parsed['price_valid_until'],
+                ],
+                'price' => $parsed['price'],
+                'images' => $parsed['images'],
+                'phone' => $phone,
+            ];
         } catch (\Throwable $e) {
             Log::warning('OLX HTML scrape threw', [
                 'url' => $url,
                 'error' => $e->getMessage(),
             ]);
 
-            return ['title' => null, 'price' => null, 'images' => [], 'phone' => null];
+            return null;
         }
+    }
+
+    /**
+     * Extract and decode OLX's `window.__PRERENDERED_STATE__` JSON blob from HTML.
+     *
+     * @return array<string, mixed>|null
+     */
+    public static function extractPrerenderedState(string $html): ?array
+    {
+        if (! preg_match('/window\.__PRERENDERED_STATE__\s*=\s*"/', $html, $matches, PREG_OFFSET_CAPTURE)) {
+            return null;
+        }
+
+        $quotePos = $matches[0][1] + strlen($matches[0][0]) - 1;
+
+        // Scan past the opening quote, respecting backslash escapes, to find the closing quote
+        $i = $quotePos + 1;
+        $len = strlen($html);
+        while ($i < $len) {
+            $c = $html[$i];
+            if ($c === '\\') {
+                $i += 2;
+            } elseif ($c === '"') {
+                break;
+            } else {
+                $i++;
+            }
+        }
+
+        $jsonStringLiteral = substr($html, $quotePos, $i - $quotePos + 1);
+        $innerJson = json_decode($jsonStringLiteral);
+
+        if (! is_string($innerJson)) {
+            return null;
+        }
+
+        $data = json_decode($innerJson, true);
+
+        return is_array($data) ? $data : null;
+    }
+
+    /**
+     * Normalize a single prerendered OLX ad payload to match the REST/GraphQL offer shape.
+     *
+     * @param  array<string, mixed>  $ad
+     * @return array<string, mixed>
+     */
+    public static function normalizePrerenderedAd(array $ad): array
+    {
+        $photos = is_array($ad['photos'] ?? null) ? $ad['photos'] : [];
+
+        return [
+            'id' => (int) ($ad['id'] ?? 0),
+            'title' => $ad['title'] ?? '',
+            'url' => $ad['url'] ?? '',
+            'created_time' => $ad['createdTime'] ?? null,
+            'last_refresh_time' => $ad['lastRefreshTime'] ?? null,
+            'price_valid_until' => $ad['validToTime'] ?? null,
+            'address' => $ad['address'] ?? null,
+            'areaServed' => $ad['areaServed'] ?? null,
+            'location' => $ad['location'] ?? null,
+            'city' => $ad['city'] ?? null,
+            'params' => self::buildParamsFromPrerenderedAd($ad),
+            'photos' => array_values(array_filter(array_map(
+                static function (mixed $photo): ?array {
+                    if (is_string($photo) && $photo !== '') {
+                        return ['link' => $photo];
+                    }
+
+                    if (is_array($photo) && is_string($photo['link'] ?? null) && $photo['link'] !== '') {
+                        return ['link' => $photo['link']];
+                    }
+
+                    return null;
+                },
+                $photos,
+            ))),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $ad
+     * @return array<int, array<string, mixed>>
+     */
+    public static function buildParamsFromPrerenderedAd(array $ad): array
+    {
+        $params = [];
+        $priceValue = $ad['price']['regularPrice']['value'] ?? $ad['price']['value'] ?? null;
+
+        if ($priceValue !== null) {
+            $params[] = [
+                'key' => 'price',
+                'value' => ['value' => $priceValue],
+            ];
+        }
+
+        foreach ($ad['params'] ?? [] as $param) {
+            if (! is_array($param) || ($param['key'] ?? '') === 'price') {
+                continue;
+            }
+
+            $params[] = $param;
+        }
+
+        return $params;
     }
 
     /**
@@ -124,20 +284,44 @@ class OlxScraper
     }
 
     /**
-     * @return array{title: string|null, price: int|null, images: string[]}
+     * @return array{
+     *     title: string|null,
+     *     url: string|null,
+     *     price: int|null,
+     *     images: string[],
+     *     phone: string|null,
+     *     created_time: mixed,
+     *     last_refresh_time: mixed,
+     *     price_valid_until: mixed,
+     * }
      */
     private static function parseHtml(string $html): array
     {
-        // JSON-LD Product offers the cleanest structured signal on OLX HTML pages.
-        $jsonLd = self::extractJsonLd($html);
-        $parsed = ['title' => null, 'price' => null, 'images' => []];
+        $empty = [
+            'title' => null,
+            'url' => null,
+            'price' => null,
+            'images' => [],
+            'phone' => null,
+            'created_time' => null,
+            'last_refresh_time' => null,
+            'price_valid_until' => null,
+        ];
 
-        if (is_array($jsonLd)) {
-            $parsed = self::fromJsonLd($jsonLd);
+        // Primary: window.__PRERENDERED_STATE__ (same parser used by SyncOlxListings).
+        $parsed = self::fromPrerenderedState($html) ?? $empty;
+
+        // Fallback 1: JSON-LD Product schema.
+        if ($parsed['title'] === null && $parsed['price'] === null && $parsed['images'] === []) {
+            $jsonLd = self::extractJsonLd($html);
+            if (is_array($jsonLd)) {
+                $parsed = array_merge($empty, self::fromJsonLd($jsonLd));
+            }
         }
 
+        // Fallback 2: Regex H1/title, price, og:image.
         if ($parsed['title'] === null && $parsed['price'] === null && $parsed['images'] === []) {
-            $parsed = self::fromRegex($html);
+            $parsed = array_merge($empty, self::fromRegex($html));
         }
 
         $parsed['images'] = self::normalizeImages($parsed['images']);
@@ -149,6 +333,52 @@ class OlxScraper
         }
 
         return $parsed;
+    }
+
+    /**
+     * @return array{
+     *     title: string|null,
+     *     url: string|null,
+     *     price: int|null,
+     *     images: string[],
+     *     phone: string|null,
+     *     created_time: mixed,
+     *     last_refresh_time: mixed,
+     *     price_valid_until: mixed,
+     * }|null
+     */
+    private static function fromPrerenderedState(string $html): ?array
+    {
+        $state = self::extractPrerenderedState($html);
+
+        if ($state === null) {
+            return null;
+        }
+
+        $ad = $state['ad']['ad'] ?? $state['ad'] ?? null;
+
+        if (! is_array($ad) || (! isset($ad['title']) && ! isset($ad['photos']) && ! isset($ad['price']))) {
+            return null;
+        }
+
+        $offer = self::normalizePrerenderedAd($ad);
+        $title = trim((string) ($offer['title'] ?? ''));
+        $url = trim((string) ($offer['url'] ?? ''));
+
+        $contact = is_array($ad['contact'] ?? null) ? $ad['contact'] : [];
+        $rawPhone = $contact['phone'] ?? ($ad['phones'][0] ?? null);
+        $phone = is_string($rawPhone) && trim($rawPhone) !== '' ? trim($rawPhone) : null;
+
+        return [
+            'title' => $title !== '' ? $title : null,
+            'url' => $url !== '' ? $url : null,
+            'price' => Listing::extractPrice($offer),
+            'images' => Listing::extractImages($offer),
+            'phone' => $phone,
+            'created_time' => $offer['created_time'] ?? null,
+            'last_refresh_time' => $offer['last_refresh_time'] ?? null,
+            'price_valid_until' => $offer['price_valid_until'] ?? null,
+        ];
     }
 
     /**

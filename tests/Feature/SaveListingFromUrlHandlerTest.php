@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\SavedAd;
+use App\Support\OlxProxyPool;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use SergiX44\Nutgram\Nutgram;
@@ -50,6 +51,20 @@ function fakeOlxOfferWithPhone(array $offer = []): void
 
 beforeEach(function () {
     Cache::flush();
+
+    // Isolate tests from whatever runtime proxies exist in storage/app/private/olx-proxies.txt.
+    $this->app->instance(OlxProxyPool::class, new class extends OlxProxyPool
+    {
+        public function refreshIfStale(): int
+        {
+            return 0;
+        }
+
+        public function all(): array
+        {
+            return [];
+        }
+    });
 });
 
 test('non-admin cannot start manual save', function () {
@@ -332,4 +347,81 @@ test('admin saves listing via html scrape when api fails', function () {
             'https://ireland.apollo.olxcdn.com/v1/files/img1-UA/image;s=644x461',
             'https://ireland.apollo.olxcdn.com/v1/files/img2-UA/image;s=644x461',
         ]);
+});
+
+test('admin saves listing via https proxy pool and prerendered state html fallback when api returns 403', function () {
+    /** @var FakeNutgram $bot */
+    $bot = app(Nutgram::class);
+
+    adminChatId();
+
+    $path = tempnam(sys_get_temp_dir(), 'olx-proxies-');
+    file_put_contents($path, implode(PHP_EOL, [
+        'socks5://46.33.34.225:1080',
+        'https://47.85.161.37:8443',
+        'http://65.108.159.129:5153',
+        'http://45.194.2.104:8080',
+    ]));
+
+    $this->app->instance(OlxProxyPool::class, new OlxProxyPool(path: $path));
+
+    $prerenderedState = json_encode([
+        'ad' => [
+            'ad' => [
+                'id' => EXPECTED_OLX_ID,
+                'title' => 'Окремий будинок',
+                'url' => LISTING_URL,
+                'createdTime' => '2026-12-01T10:00:00+02:00',
+                'lastRefreshTime' => '2026-12-05T12:00:00+02:00',
+                'validToTime' => '2026-12-31T10:00:00+02:00',
+                'price' => ['regularPrice' => ['value' => 85000]],
+                'photos' => [
+                    'https://ireland.apollo.olxcdn.com/v1/files/house1-UA/image;s={width}x{height}',
+                ],
+                'contact' => ['phone' => '+380501234567'],
+            ],
+        ],
+    ]);
+
+    $html = '<html><body><script>window.__PRERENDERED_STATE__ = '.json_encode($prerenderedState).';</script></body></html>';
+
+    Http::fake(function ($request) use ($html) {
+        if (str_contains($request->url(), '/api/v1/offers/')) {
+            return Http::response('CloudFront 403', 403);
+        }
+
+        return Http::response($html, 200);
+    });
+
+    try {
+        SavedAd::where('olx_id', EXPECTED_OLX_ID)
+            ->where('telegram_chat_id', (string) TEST_CHAT_ID)
+            ->delete();
+
+        send($bot, '/savelisting '.LISTING_URL);
+
+        $reply = $bot->reply();
+        $reply->assertCalled('sendMessage', 5);
+        $reply->assertReplyText('🔄 Спроба 1: через проксі https://47.85.161.37:8443', 0);
+        $reply->assertReplyText('🔄 Спроба 2: через проксі http://45.194.2.104:8080', 1);
+        $reply->assertReplyText('🔄 Спроба 3: через проксі http://65.108.159.129:5153', 2);
+        $reply->assertReplyText('🧹 Перехід на фінальний крок: скрапінг HTML сторінки оголошення...', 3);
+        $reply->assertReplyText('✅ Оголошення збережене (1 фото, +380501234567).', 4);
+
+        /** @var SavedAd $ad */
+        $ad = SavedAd::where('source', 'manual')->where('olx_id', EXPECTED_OLX_ID)->first();
+
+        expect($ad)->not->toBeNull()
+            ->and($ad->title)->toBe('Окремий будинок')
+            ->and($ad->price)->toBe(85000)
+            ->and($ad->phone)->toBe('+380501234567')
+            ->and($ad->images)->toEqual([
+                'https://ireland.apollo.olxcdn.com/v1/files/house1-UA/image;s=644x461',
+            ])
+            ->and($ad->published_at?->toDateTimeString())->toBe('2026-12-01 10:00:00');
+    } finally {
+        if (is_file($path)) {
+            unlink($path);
+        }
+    }
 });

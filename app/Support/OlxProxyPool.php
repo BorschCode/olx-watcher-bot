@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Log;
 
 class OlxProxyPool
 {
-    private const string SOURCE_URL = 'https://cdn.jsdelivr.net/gh/proxyscrape/free-proxy-list@main/proxies/all/data.txt';
+    private const string SOURCE_URL = 'https://cdn.jsdelivr.net/gh/proxyscrape/free-proxy-list@main/proxies/protocols/https/data.txt';
 
     private const int REFRESH_INTERVAL_SECONDS = 86400;
 
@@ -231,7 +231,7 @@ class OlxProxyPool
         $parts = parse_url($proxy);
 
         return $parts !== false
-            && in_array($parts['scheme'] ?? null, ['http', 'socks4', 'socks5'], true)
+            && in_array($parts['scheme'] ?? null, ['http', 'https'], true)
             && isset($parts['host'], $parts['port']);
     }
 

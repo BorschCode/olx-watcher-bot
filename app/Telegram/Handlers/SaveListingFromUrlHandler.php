@@ -111,8 +111,8 @@ class SaveListingFromUrlHandler
             );
         };
 
-        // Same client as SyncOlxListings: free proxy pool + fingerprint retries.
-        $client = new OlxHttpClient;
+        // Same client as SyncOlxListings: HTTPS-only proxy pool + fingerprint retries.
+        $client = app(OlxHttpClient::class);
 
         $cached = Cache::get("olx_offer_{$olxId}")
             ?? $this->fetchFromOlxApi($client, (int) $olxId, $onAttempt);
@@ -122,7 +122,7 @@ class SaveListingFromUrlHandler
         $images = is_array($cached['images'] ?? null) ? $cached['images'] : [];
 
         // Photos + phone are the core of /savelisting.
-        // Scrape HTML when the offer API fails or returns no gallery images.
+        // Scrape HTML using the standard prerendered/JSON-LD parser when the offer API fails or returns no gallery images.
         if ($cached === null || $images === []) {
             if ($cached === null) {
                 $bot->sendMessage(
@@ -131,16 +131,10 @@ class SaveListingFromUrlHandler
                 );
             }
 
-            $scraped = OlxScraper::scrapeOlxListing($client, $text);
-            $phone = $scraped['phone'];
-            $phoneAttempted = true;
+            $scraped = OlxScraper::scrapeOlxOffer($client, $text, (int) $olxId);
 
-            if ($images === [] && $scraped['images'] !== []) {
-                $images = $scraped['images'];
-            }
-
-            if ($cached === null) {
-                if ($scraped['title'] === null && $scraped['price'] === null && $images === [] && $phone === null) {
+            if ($scraped === null) {
+                if ($cached === null) {
                     Log::warning('SaveListingFromUrlHandler: OLX HTML scrape returned nothing', [
                         'olx_id' => $olxId,
                         'url' => $text,
@@ -150,15 +144,17 @@ class SaveListingFromUrlHandler
 
                     return;
                 }
+            } else {
+                $phone = $scraped['phone'];
+                $phoneAttempted = true;
 
-                $cached = [
-                    'offer' => [
-                        'title' => $scraped['title'],
-                        'url' => $text,
-                    ],
-                    'price' => $scraped['price'],
-                    'images' => $images,
-                ];
+                if ($images === [] && $scraped['images'] !== []) {
+                    $images = $scraped['images'];
+                }
+
+                if ($cached === null) {
+                    $cached = $scraped;
+                }
             }
         }
 
@@ -210,29 +206,7 @@ class SaveListingFromUrlHandler
 
     private function extractOlxId(string $text): ?int
     {
-        // Full listing URL: ...obyavlenie/<slug>-ID<base62>.html
-        if (preg_match('/^https?:\/\/(www\.)?olx\.ua\/(?:d\/uk\/)?obyavlenie\/[^\/]*-ID([A-Za-z0-9]+)\.html/', $text, $m)) {
-            $chars = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
-            $result = 0;
-
-            foreach (str_split($m[2]) as $char) {
-                $pos = strpos($chars, $char);
-                if ($pos === false) {
-                    return null;
-                }
-
-                $result = $result * 62 + $pos;
-            }
-
-            return $result > 0 ? $result : null;
-        }
-
-        // Short numeric URL: olx.ua/uk/<numeric>/
-        if (preg_match('/^https?:\/\/(www\.)?olx\.ua\/uk\/(\d+)\/?(?:\?.*)?$/', $text, $m)) {
-            return (int) $m[2] > 0 ? (int) $m[2] : null;
-        }
-
-        return null;
+        return OlxScraper::scrapeListingUrl($text)['olx_id'];
     }
 
     /** @return array<string, mixed>|null */
