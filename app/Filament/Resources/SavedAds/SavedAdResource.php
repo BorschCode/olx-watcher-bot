@@ -9,14 +9,16 @@ use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\ViewAction;
-use Filament\Infolists\Components\ImageEntry;
 use Filament\Infolists\Components\TextEntry;
+use Filament\Infolists\Components\ViewEntry;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
+use Filament\Support\Enums\Width;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Columns\ToggleColumn;
+use Filament\Tables\Columns\ViewColumn;
 use Filament\Tables\Filters\Filter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
@@ -80,9 +82,9 @@ class SavedAdResource extends Resource
             ])->columns(2),
 
             Section::make('Фото')->schema([
-                ImageEntry::make('images')
+                ViewEntry::make('images')
                     ->label('')
-                    ->height(200)
+                    ->view('filament.infolists.saved-ad-images')
                     ->columnSpanFull(),
             ])->visible(fn (SavedAd $record): bool => ! empty($record->images)),
         ]);
@@ -119,15 +121,9 @@ class SavedAdResource extends Resource
                     ->label('Відстежувати ціну')
                     ->alignCenter(),
 
-                TextColumn::make('images')
+                ViewColumn::make('images')
                     ->label('Фото')
-                    ->formatStateUsing(function (mixed $state): string {
-                        $items = is_string($state) ? json_decode($state, true) : $state;
-
-                        return is_array($items) && $items !== [] ? count($items).' шт.' : '—';
-                    })
-                    ->badge()
-                    ->color('gray'),
+                    ->view('filament.tables.columns.saved-ad-images'),
 
                 TextColumn::make('url')
                     ->label('URL')
@@ -160,7 +156,8 @@ class SavedAdResource extends Resource
                     ->toggle(),
             ])
             ->recordActions([
-                ViewAction::make(),
+                ViewAction::make()
+                    ->modalWidth(Width::FourExtraLarge),
                 DeleteAction::make(),
             ])
             ->toolbarActions([
