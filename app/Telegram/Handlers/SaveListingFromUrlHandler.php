@@ -9,12 +9,13 @@ use App\Support\OlxScraper;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Str;
 use SergiX44\Nutgram\Nutgram;
 
 class SaveListingFromUrlHandler
 {
     private const string CACHE_PREFIX = 'olx_save_listing:';
+
+    private const string PHONE_CACHE_PREFIX = 'olx_save_listing_phone:';
 
     private const int CACHE_TTL_SECONDS = 600;
 
@@ -55,6 +56,13 @@ class SaveListingFromUrlHandler
         }
 
         if (! $isAdmin) {
+            return;
+        }
+
+        $phonePending = Cache::get(self::phoneCacheKey($chatId));
+        if ($phonePending !== null && $phonePending !== false) {
+            $this->handleManualPhoneInput($bot, $text, (int) $phonePending);
+
             return;
         }
 
@@ -183,7 +191,7 @@ class SaveListingFromUrlHandler
         );
 
         if (! $savedAd->wasRecentlyCreated) {
-            $bot->sendMessage(text: '📌 Оголошення вже збережене раніше.');
+            $bot->sendMessage(text: '📌 Advertisement already saved previously.');
 
             return;
         }
@@ -196,12 +204,112 @@ class SaveListingFromUrlHandler
             'has_phone' => filled($savedAd->phone),
         ]);
 
-        $photoLabel = is_array($savedAd->images) && $savedAd->images !== []
-            ? count($savedAd->images).' фото'
-            : 'без фото';
-        $phoneLabel = filled($savedAd->phone) ? $savedAd->phone : 'телефон не знайдено';
+        $photoCount = is_array($savedAd->images) && $savedAd->images !== []
+            ? count($savedAd->images)
+            : 0;
+        $photoLabel = $photoCount > 0 ? $photoCount.' photos' : 'no photos';
 
-        $bot->sendMessage(text: "✅ Оголошення збережене ({$photoLabel}, {$phoneLabel}).");
+        if (filled($savedAd->phone)) {
+            $bot->sendMessage(text: "✅ Advertisement saved successfully ({$photoLabel}, {$savedAd->phone}).");
+
+            return;
+        }
+
+        $bot->sendMessage(
+            text: "✅ Advertisement saved successfully ({$photoLabel}), but the seller's phone number could not be retrieved. You can enter it manually."
+                ."\n\n📞 Please enter the seller's phone number. You can also cancel this step.",
+        );
+
+        Cache::put(
+            self::phoneCacheKey((string) $bot->chatId()),
+            $savedAd->id,
+            now()->addSeconds(self::CACHE_TTL_SECONDS),
+        );
+    }
+
+    /**
+     * Handle manual phone number input for an advertisement saved without a phone.
+     */
+    private function handleManualPhoneInput(Nutgram $bot, string $text, int $savedAdId): void
+    {
+        $chatId = (string) $bot->chatId();
+
+        if (strtolower(trim($text)) === '/cancel') {
+            Cache::forget(self::phoneCacheKey($chatId));
+
+            $bot->sendMessage(text: '👌 Advertisement kept without a phone number. You can add it later.');
+
+            return;
+        }
+
+        $normalized = $this->normalizePhone($text);
+
+        if ($normalized === null) {
+            $bot->sendMessage(text: '❌ Invalid phone number. Please enter a valid phone number.');
+
+            return;
+        }
+
+        $savedAd = SavedAd::where('id', $savedAdId)
+            ->where('telegram_chat_id', $chatId)
+            ->first();
+
+        if ($savedAd === null) {
+            Log::warning('Manual phone update: advertisement not found or does not belong to chat', [
+                'saved_ad_id' => $savedAdId,
+                'telegram_chat_id' => $chatId,
+                'user_id' => $bot->userId(),
+            ]);
+
+            Cache::forget(self::phoneCacheKey($chatId));
+
+            $bot->sendMessage(text: '❌ Advertisement not found. Please try saving it again.');
+
+            return;
+        }
+
+        $savedAd->update(['phone' => $normalized]);
+
+        Cache::forget(self::phoneCacheKey($chatId));
+
+        Log::info('Manual phone number added to advertisement', [
+            'saved_ad_id' => $savedAd->id,
+            'olx_id' => $savedAd->olx_id,
+            'telegram_chat_id' => $chatId,
+            'phone' => $normalized,
+        ]);
+
+        $bot->sendMessage(text: '✅ Phone number successfully added to the advertisement.');
+    }
+
+    private function normalizePhone(string $phone): ?string
+    {
+        $cleaned = trim($phone);
+        $cleaned = preg_replace('/[\s\-()]+/', '', $cleaned);
+
+        if ($cleaned === '') {
+            return null;
+        }
+
+        if (! str_starts_with($cleaned, '+')) {
+            $cleaned = '+'.$cleaned;
+        }
+
+        if (! preg_match('/^\+\d{7,15}$/', $cleaned)) {
+            return null;
+        }
+
+        return $cleaned;
+    }
+
+    private static function phoneCacheKey(string $chatId): string
+    {
+        return self::PHONE_CACHE_PREFIX.$chatId;
+    }
+
+    private static function cacheKey(string $chatId): string
+    {
+        return self::CACHE_PREFIX.$chatId;
     }
 
     private function extractOlxId(string $text): ?int
@@ -274,10 +382,5 @@ class SaveListingFromUrlHandler
         } catch (\Throwable) {
             return null;
         }
-    }
-
-    private static function cacheKey(string $chatId): string
-    {
-        return self::CACHE_PREFIX.$chatId;
     }
 }

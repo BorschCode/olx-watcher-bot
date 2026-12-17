@@ -131,10 +131,25 @@ class OlxHttpClient
     private function resolveProxy(): ?string
     {
         if ($this->proxy !== null && $this->proxy !== '') {
+            if (! self::isHttpsProxy($this->proxy)) {
+                Log::warning('OLX static proxy is not HTTPS and will be ignored', [
+                    'proxy' => $this->proxyIdentifier($this->proxy),
+                ]);
+
+                return $this->proxyPool->next();
+            }
+
             return $this->proxy;
         }
 
         return $this->proxyPool->next();
+    }
+
+    private static function isHttpsProxy(string $proxy): bool
+    {
+        $parts = parse_url($proxy);
+
+        return $parts !== false && ($parts['scheme'] ?? null) === 'https';
     }
 
     /**

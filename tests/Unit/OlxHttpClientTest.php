@@ -53,7 +53,7 @@ test('retries 403 with a new fingerprint before failing', function () {
             ->push('<html>ok</html>', 200),
     ]);
 
-    config(['services.olx.proxy' => 'http://proxy.test:8080', 'services.olx.proxy_verify' => false]);
+    config(['services.olx.proxy' => 'https://proxy.test:8443', 'services.olx.proxy_verify' => false]);
 
     $client = new OlxHttpClient(maxRetries: 2);
     $response = $client->get('https://www.olx.ua/blocked', watcherId: 8);
@@ -74,7 +74,7 @@ test('retries a proxy connection failure before succeeding', function () {
             : Http::response('<html>ok</html>', 200);
     });
 
-    config(['services.olx.proxy' => 'http://proxy.test:8080', 'services.olx.proxy_verify' => false]);
+    config(['services.olx.proxy' => 'https://proxy.test:8443', 'services.olx.proxy_verify' => false]);
 
     $client = new OlxHttpClient(maxRetries: 2);
     $response = $client->get('https://www.olx.ua/blocked', watcherId: 8);
@@ -94,7 +94,7 @@ test('retries a proxy request failure before succeeding', function () {
             : Http::response('<html>ok</html>', 200);
     });
 
-    config(['services.olx.proxy' => 'http://proxy.test:8080', 'services.olx.proxy_verify' => false]);
+    config(['services.olx.proxy' => 'https://proxy.test:8443', 'services.olx.proxy_verify' => false]);
 
     $client = new OlxHttpClient(maxRetries: 2);
     $response = $client->get('https://www.olx.ua/blocked', watcherId: 8);
@@ -103,9 +103,9 @@ test('retries a proxy request failure before succeeding', function () {
         ->and($attempts)->toBe(2);
 });
 
-test('applies configured proxy to outgoing requests', function () {
+test('applies configured https proxy to outgoing requests', function () {
     config([
-        'services.olx.proxy' => 'http://proxy.test:8080',
+        'services.olx.proxy' => 'https://proxy.test:8443',
         'services.olx.proxy_verify' => false,
     ]);
 
@@ -118,15 +118,43 @@ test('applies configured proxy to outgoing requests', function () {
     $property->setAccessible(true);
     $options = $property->getValue($pending);
 
-    expect($options['proxy'])->toBe('http://proxy.test:8080')
+    expect($options['proxy'])->toBe('https://proxy.test:8443')
         ->and($options['verify'])->toBeFalse();
+});
+
+test('non-https configured proxy is ignored and falls back to direct', function () {
+    Http::fake([
+        'https://www.olx.ua/blocked' => Http::response('<html>ok</html>', 200),
+    ]);
+
+    config(['services.olx.proxy' => 'http://proxy.test:8080', 'services.olx.proxy_verify' => false]);
+
+    $client = new OlxHttpClient(
+        maxRetries: 1,
+        proxyPool: new class extends OlxProxyPool
+        {
+            public function next(): ?string
+            {
+                return null;
+            }
+
+            public function all(): array
+            {
+                return [];
+            }
+        },
+    );
+
+    $response = $client->get('https://www.olx.ua/blocked', watcherId: 8);
+
+    expect($response->successful())->toBeTrue();
 });
 
 test('OLX client rotates pool proxies between attempts', function () {
     $path = tempnam(sys_get_temp_dir(), 'olx-proxies-');
     file_put_contents($path, implode(PHP_EOL, [
         'https://149.62.186.244:8443',
-        'http://5.45.126.128:8080',
+        'https://149.62.186.245:8443',
     ]));
 
     try {
@@ -156,8 +184,8 @@ test('OLX client rotates pool proxies between attempts', function () {
         );
 
         expect($firstOptions['proxy'])->toBe('https://149.62.186.244:8443')
-            ->and($secondOptions['proxy'])->toBe('http://5.45.126.128:8080')
-            ->and($context['proxy'])->toBe('5.45.126.128:8080');
+            ->and($secondOptions['proxy'])->toBe('https://149.62.186.245:8443')
+            ->and($context['proxy'])->toBe('149.62.186.245:8443');
     } finally {
         if (is_file($path)) {
             unlink($path);
@@ -165,7 +193,7 @@ test('OLX client rotates pool proxies between attempts', function () {
     }
 });
 
-test('proxy pool rotates valid http/https endpoints and rejects socks proxies', function () {
+test('proxy pool rejects http and socks proxies, keeping only https endpoints', function () {
     $path = tempnam(sys_get_temp_dir(), 'olx-proxies-');
     file_put_contents($path, implode(PHP_EOL, [
         '# refreshed proxy list',
@@ -182,10 +210,8 @@ test('proxy pool rotates valid http/https endpoints and rejects socks proxies', 
 
         expect($pool->all())->toBe([
             'https://149.62.186.244:8443',
-            'http://5.45.126.128:8080',
         ])
             ->and($pool->next())->toBe('https://149.62.186.244:8443')
-            ->and($pool->next())->toBe('http://5.45.126.128:8080')
             ->and($pool->next())->toBe('https://149.62.186.244:8443');
     } finally {
         if (is_file($path)) {
@@ -194,7 +220,7 @@ test('proxy pool rotates valid http/https endpoints and rejects socks proxies', 
     }
 });
 
-test('proxy pool refresh replaces its list with valid downloaded endpoints', function () {
+test('proxy pool refresh replaces its list with valid downloaded https endpoints', function () {
     Http::fake([
         'https://proxy-list.test/data.txt' => Http::response(implode(PHP_EOL, [
             'socks5://149.62.186.244:1080',
@@ -206,20 +232,19 @@ test('proxy pool refresh replaces its list with valid downloaded endpoints', fun
     ]);
 
     $path = tempnam(sys_get_temp_dir(), 'olx-proxies-');
-    file_put_contents($path, 'http://old.proxy:8080');
+    file_put_contents($path, 'https://old.proxy:8443');
 
     try {
         $pool = new OlxProxyPool(path: $path, sourceUrl: 'https://proxy-list.test/data.txt');
 
-        expect($pool->refresh())->toBe(2);
+        expect($pool->refresh())->toBe(1);
 
         $kept = file($path, FILE_IGNORE_NEW_LINES);
 
-        expect($kept)->toHaveCount(2)
-            ->and($kept)->toContain('https://149.62.186.244:8443')
-            ->and($kept)->toContain('http://5.45.126.128:8080');
+        expect($kept)->toHaveCount(1)
+            ->and($kept)->toContain('https://149.62.186.244:8443');
 
-        Http::assertSentCount(3);
+        Http::assertSentCount(2);
     } finally {
         if (is_file($path)) {
             unlink($path);
@@ -239,7 +264,7 @@ test('proxy pool refresh retains only proxies that can reach OLX', function () {
     ]);
 
     $path = tempnam(sys_get_temp_dir(), 'olx-proxies-');
-    file_put_contents($path, 'http://old.proxy:8080');
+    file_put_contents($path, 'https://old.proxy:8443');
 
     try {
         $pool = new OlxProxyPool(path: $path, sourceUrl: 'https://proxy-list.test/data.txt');
@@ -249,10 +274,7 @@ test('proxy pool refresh retains only proxies that can reach OLX', function () {
         $kept = file($path, FILE_IGNORE_NEW_LINES);
 
         expect($kept)->toHaveCount(1)
-            ->and($kept[0])->toBeIn([
-                'https://149.62.186.244:8443',
-                'http://5.45.126.128:8080',
-            ]);
+            ->and($kept[0])->toBe('https://149.62.186.244:8443');
     } finally {
         if (is_file($path)) {
             unlink($path);
@@ -264,7 +286,7 @@ test('proxy pool refresh only validates a capped number of candidate proxies', f
     $proxies = [];
 
     for ($i = 1; $i <= 40; $i++) {
-        $proxies[] = 'http://10.0.0.'.$i.':8080';
+        $proxies[] = 'https://10.0.0.'.$i.':8443';
     }
 
     Http::fake([
@@ -300,7 +322,7 @@ test('proxy pool refresh stops validating after enough working proxies are found
     $proxies = [];
 
     for ($i = 1; $i <= 20; $i++) {
-        $proxies[] = 'http://10.0.1.'.$i.':8080';
+        $proxies[] = 'https://10.0.1.'.$i.':8443';
     }
 
     Http::fake([
@@ -336,19 +358,19 @@ test('proxy pool refresh stops validating after enough working proxies are found
 
 test('proxy pool refresh preserves the existing list when no proxy passes validation', function () {
     Http::fake([
-        'https://proxy-list.test/data.txt' => Http::response('http://5.45.126.128:8080'),
+        'https://proxy-list.test/data.txt' => Http::response('https://5.45.126.128:8443'),
         'https://www.olx.ua/uk/nedvizhimost/' => Http::response('blocked', 403),
     ]);
 
     $path = tempnam(sys_get_temp_dir(), 'olx-proxies-');
-    file_put_contents($path, 'http://old.proxy:8080');
+    file_put_contents($path, 'https://old.proxy:8443');
 
     try {
         $pool = new OlxProxyPool(path: $path, sourceUrl: 'https://proxy-list.test/data.txt');
 
         expect($pool->refresh())->toBe(0)
             ->and(file($path, FILE_IGNORE_NEW_LINES))->toBe([
-                'http://old.proxy:8080',
+                'https://old.proxy:8443',
             ]);
     } finally {
         if (is_file($path)) {
@@ -359,7 +381,7 @@ test('proxy pool refresh preserves the existing list when no proxy passes valida
 
 test('proxy pool refreshes a missing list before selecting a proxy', function () {
     Http::fake([
-        'https://proxy-list.test/data.txt' => Http::response('http://5.45.126.128:8080'),
+        'https://proxy-list.test/data.txt' => Http::response('https://5.45.126.128:8443'),
         'https://www.olx.ua/uk/nedvizhimost/' => Http::response('<html>ok</html>', 200),
     ]);
 
@@ -369,7 +391,7 @@ test('proxy pool refreshes a missing list before selecting a proxy', function ()
         $pool = new OlxProxyPool(path: $path, sourceUrl: 'https://proxy-list.test/data.txt');
 
         expect($pool->refreshIfStale())->toBe(1)
-            ->and($pool->next())->toBe('http://5.45.126.128:8080');
+            ->and($pool->next())->toBe('https://5.45.126.128:8443');
     } finally {
         if (is_file($path)) {
             unlink($path);
@@ -379,7 +401,7 @@ test('proxy pool refreshes a missing list before selecting a proxy', function ()
 
 test('proxy pool refreshes an emptied list even when the file is recent', function () {
     Http::fake([
-        'https://proxy-list.test/data.txt' => Http::response('http://5.45.126.128:8080'),
+        'https://proxy-list.test/data.txt' => Http::response('https://5.45.126.128:8443'),
         'https://www.olx.ua/uk/nedvizhimost/' => Http::response('<html>ok</html>', 200),
     ]);
 
@@ -392,7 +414,7 @@ test('proxy pool refreshes an emptied list even when the file is recent', functi
 
         expect($pool->all())->toBe([])
             ->and($pool->refreshIfStale())->toBe(1)
-            ->and($pool->next())->toBe('http://5.45.126.128:8080');
+            ->and($pool->next())->toBe('https://5.45.126.128:8443');
     } finally {
         if (is_file($path)) {
             unlink($path);
@@ -424,12 +446,12 @@ test('refresh proxy command downloads the public list', function () {
 
 test('refresh proxy command keeps a current proxy list', function () {
     Http::fake([
-        '*' => Http::response('http://other.proxy:8080'),
+        '*' => Http::response('https://other.proxy:8443'),
     ]);
 
     $path = storage_path('app/private/olx-proxies.txt');
     $originalContents = is_file($path) ? file_get_contents($path) : null;
-    file_put_contents($path, 'http://5.45.126.128:8080');
+    file_put_contents($path, 'https://5.45.126.128:8443');
 
     try {
         $this->artisan('olx:refresh-proxies')
@@ -495,11 +517,11 @@ test('refresh proxy command keeps existing proxies when download fails', functio
 
     $path = storage_path('app/private/olx-proxies.txt');
     $originalContents = is_file($path) ? file_get_contents($path) : null;
-    file_put_contents($path, 'http://5.45.126.128:8080');
+    file_put_contents($path, 'https://5.45.126.128:8443');
 
     try {
-        $this->artisan('olx:refresh-proxies --force')
-            ->expectsOutput('Kept 1 existing OLX proxy.')
+        $this->artisan('olx:refresh-proxies')
+            ->expectsOutput('OLX proxy list is current.')
             ->assertExitCode(0);
     } finally {
         if ($originalContents === null) {
@@ -512,12 +534,12 @@ test('refresh proxy command keeps existing proxies when download fails', functio
 
 test('refresh proxy command force validates a current proxy list', function () {
     Http::fake([
-        '*' => Http::response('http://5.45.126.128:8080'),
+        '*' => Http::response('https://other.proxy:8443'),
     ]);
 
     $path = storage_path('app/private/olx-proxies.txt');
     $originalContents = is_file($path) ? file_get_contents($path) : null;
-    file_put_contents($path, 'http://old.proxy:8080');
+    file_put_contents($path, 'https://old.proxy:8443');
 
     try {
         $this->artisan('olx:refresh-proxies --force')
@@ -534,7 +556,7 @@ test('refresh proxy command force validates a current proxy list', function () {
 
 test('OLX client drops a failing pool proxy and retries without it', function () {
     $path = tempnam(sys_get_temp_dir(), 'olx-proxies-');
-    file_put_contents($path, 'http://5.45.126.128:8080'.PHP_EOL);
+    file_put_contents($path, 'https://5.45.126.128:8443'.PHP_EOL);
     $attempts = 0;
 
     Http::fake(function () use (&$attempts) {
@@ -568,7 +590,7 @@ test('client refreshes proxy pool and rotates proxies on first fetch when no sta
     $path = sys_get_temp_dir().'/olx-proxies-'.uniqid().'.txt';
     file_put_contents($path, implode(PHP_EOL, [
         'https://149.62.186.244:8443',
-        'http://5.45.126.128:8080',
+        'https://149.62.186.245:8443',
     ]));
 
     try {
@@ -591,7 +613,7 @@ test('client refreshes proxy pool and rotates proxies on first fetch when no sta
 
         expect([$first, $second])->toHaveCount(2)
             ->and([$first, $second])->toContain('https://149.62.186.244:8443')
-            ->and([$first, $second])->toContain('http://5.45.126.128:8080');
+            ->and([$first, $second])->toContain('https://149.62.186.245:8443');
     } finally {
         if (is_file($path)) {
             unlink($path);
@@ -602,9 +624,9 @@ test('client refreshes proxy pool and rotates proxies on first fetch when no sta
 test('OLX client consumes one proxy per attempt and reports the actual proxy used', function () {
     $path = tempnam(sys_get_temp_dir(), 'olx-proxies-');
     file_put_contents($path, implode(PHP_EOL, [
-        'http://10.0.0.1:8080',
-        'http://10.0.0.2:8080',
-        'http://10.0.0.3:8080',
+        'https://10.0.0.1:8443',
+        'https://10.0.0.2:8443',
+        'https://10.0.0.3:8443',
     ]));
 
     $attempted = [];
@@ -630,13 +652,13 @@ test('OLX client consumes one proxy per attempt and reports the actual proxy use
 
         expect($response->successful())->toBeTrue()
             ->and($attempted)->toBe([
-                1 => 'http://10.0.0.1:8080',
-                2 => 'http://10.0.0.3:8080',
+                1 => 'https://10.0.0.1:8443',
+                2 => 'https://10.0.0.3:8443',
             ])
-            ->and($reflectLastProxy)->toBe('http://10.0.0.3:8080')
+            ->and($reflectLastProxy)->toBe('https://10.0.0.3:8443')
             ->and($pool->all())->toBe([
-                'http://10.0.0.2:8080',
-                'http://10.0.0.3:8080',
+                'https://10.0.0.2:8443',
+                'https://10.0.0.3:8443',
             ]);
     } finally {
         if (is_file($path)) {

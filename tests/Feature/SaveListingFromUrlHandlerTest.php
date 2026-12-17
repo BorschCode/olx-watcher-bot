@@ -12,6 +12,18 @@ const LISTING_URL = 'https://www.olx.ua/d/uk/obyavlenie/test-ID11yI73.html';
 // base62 decode of the ID segment "11yI73" used in LISTING_URL
 const EXPECTED_OLX_ID = 939181893;
 const TEST_CHAT_ID = 123456789;
+const TEST_USER_ID = 987654321;
+const OTHER_CHAT_ID = 999111222;
+const OTHER_USER_ID = 111222333;
+
+function sendWithUser(FakeNutgram $bot, string $text, int $userId = TEST_USER_ID): void
+{
+    $bot->hearMessage([
+        'text' => $text,
+        'chat' => ['id' => TEST_CHAT_ID],
+        'from' => ['id' => $userId],
+    ]);
+}
 
 function send(FakeNutgram $bot, string $text): void
 {
@@ -126,7 +138,7 @@ test('admin saves listing via inline /savelisting <short url>', function () {
 
     $reply->assertCalled('sendMessage', 2);
     $reply->assertReplyText('🔄 Спроба 1: через проксі direct', 0);
-    $reply->assertReplyText('✅ Оголошення збережене (2 фото, +380501112233).', 1);
+    $reply->assertReplyText('✅ Advertisement saved successfully (2 photos, +380501112233).', 1);
 
     expect(SavedAd::where('source', 'manual')
         ->where('telegram_chat_id', (string) TEST_CHAT_ID)
@@ -160,7 +172,7 @@ test('admin saves listing via inline /savelisting <url> with query string', func
 
     $reply->assertCalled('sendMessage', 2);
     $reply->assertReplyText('🔄 Спроба 1: через проксі direct', 0);
-    $reply->assertReplyText('✅ Оголошення збережене (2 фото, +380501112233).', 1);
+    $reply->assertReplyText('✅ Advertisement saved successfully (2 photos, +380501112233).', 1);
 });
 
 test('admin saves listing via inline /savelisting <url>', function () {
@@ -181,7 +193,7 @@ test('admin saves listing via inline /savelisting <url>', function () {
 
     $reply->assertCalled('sendMessage', 2);
     $reply->assertReplyText('🔄 Спроба 1: через проксі direct', 0);
-    $reply->assertReplyText('✅ Оголошення збережене (2 фото, +380501112233).', 1);
+    $reply->assertReplyText('✅ Advertisement saved successfully (2 photos, +380501112233).', 1);
 
     expect(SavedAd::where('source', 'manual')
         ->where('telegram_chat_id', (string) TEST_CHAT_ID)
@@ -330,7 +342,7 @@ test('admin saves listing via html scrape when api fails', function () {
     $reply->assertCalled('sendMessage', 3);
     $reply->assertReplyText('🔄 Спроба 1: через проксі direct', 0);
     $reply->assertReplyText('🧹 Перехід на фінальний крок: скрапінг HTML сторінки оголошення...', 1);
-    $reply->assertReplyText('✅ Оголошення збережене (2 фото, +380671234567).', 2);
+    $reply->assertReplyText('✅ Advertisement saved successfully (2 photos, +380671234567).', 2);
 
     expect(SavedAd::where('source', 'manual')
         ->where('telegram_chat_id', (string) TEST_CHAT_ID)
@@ -403,10 +415,10 @@ test('admin saves listing via https proxy pool and prerendered state html fallba
         $reply = $bot->reply();
         $reply->assertCalled('sendMessage', 5);
         $reply->assertReplyText('🔄 Спроба 1: через проксі https://47.85.161.37:8443', 0);
-        $reply->assertReplyText('🔄 Спроба 2: через проксі http://45.194.2.104:8080', 1);
-        $reply->assertReplyText('🔄 Спроба 3: через проксі http://65.108.159.129:5153', 2);
+        $reply->assertReplyText('🔄 Спроба 2: через проксі direct', 1);
+        $reply->assertReplyText('🔄 Спроба 3: через проксі direct', 2);
         $reply->assertReplyText('🧹 Перехід на фінальний крок: скрапінг HTML сторінки оголошення...', 3);
-        $reply->assertReplyText('✅ Оголошення збережене (1 фото, +380501234567).', 4);
+        $reply->assertReplyText('✅ Advertisement saved successfully (1 photos, +380501234567).', 4);
 
         /** @var SavedAd $ad */
         $ad = SavedAd::where('source', 'manual')->where('olx_id', EXPECTED_OLX_ID)->first();
@@ -424,4 +436,196 @@ test('admin saves listing via https proxy pool and prerendered state html fallba
             unlink($path);
         }
     }
+});
+
+function fakeOlxOfferWithoutPhone(): void
+{
+    Http::fake([
+        '*olx.ua/api/v1/offers/*' => Http::response([], 404),
+        '*olx.ua*' => Http::response(
+            '<html><head><script type="application/ld+json">'
+            .'[{"@type":"Product","name":"Тестове оголошення","offers":{"price":10000},'
+            .'"image":['
+            .'"https://ireland.apollo.olxcdn.com/v1/files/img1-UA/image;s=100x75",'
+            .'"https://ireland.apollo.olxcdn.com/v1/files/img2-UA/image;s=100x75"'
+            .']}]'
+            .'</script></head><body></body></html>',
+            200,
+        ),
+    ]);
+}
+
+test('ad saved without phone requests manual input and accepts a valid phone', function () {
+    /** @var FakeNutgram $bot */
+    $bot = app(Nutgram::class);
+
+    adminChatId();
+
+    fakeOlxOfferWithoutPhone();
+
+    SavedAd::where('olx_id', EXPECTED_OLX_ID)
+        ->where('telegram_chat_id', (string) TEST_CHAT_ID)
+        ->delete();
+
+    sendWithUser($bot, '/savelisting');
+    $bot->reply();
+    sendWithUser($bot, LISTING_URL);
+
+    $reply = $bot->reply();
+
+    $reply->assertReplyText('✅ Advertisement saved successfully (2 photos), but the seller\'s phone number could not be retrieved. You can enter it manually.'
+        ."\n\n📞 Please enter the seller's phone number. You can also cancel this step.", 2);
+
+    expect(SavedAd::where('source', 'manual')
+        ->where('telegram_chat_id', (string) TEST_CHAT_ID)
+        ->where('olx_id', EXPECTED_OLX_ID)
+        ->whereNull('phone')
+        ->count())->toBe(1);
+
+    // Submit a valid manual phone number.
+    sendWithUser($bot, '+380501112233');
+
+    $reply = $bot->reply();
+    $reply->assertReplyText('✅ Phone number successfully added to the advertisement.');
+
+    /** @var SavedAd $ad */
+    $ad = SavedAd::where('source', 'manual')
+        ->where('telegram_chat_id', (string) TEST_CHAT_ID)
+        ->where('olx_id', EXPECTED_OLX_ID)
+        ->first();
+
+    expect($ad)->not->toBeNull()
+        ->and($ad->phone)->toBe('+380501112233')
+        ->and(SavedAd::where('olx_id', EXPECTED_OLX_ID)
+            ->where('telegram_chat_id', (string) TEST_CHAT_ID)->count())->toBe(1);
+});
+
+test('invalid manual phone number is rejected and conversation stays open', function () {
+    /** @var FakeNutgram $bot */
+    $bot = app(Nutgram::class);
+
+    adminChatId();
+
+    fakeOlxOfferWithoutPhone();
+
+    sendWithUser($bot, '/savelisting');
+    $bot->reply();
+    sendWithUser($bot, LISTING_URL);
+
+    $bot->reply();
+
+    // Invalid phone rejection.
+    sendWithUser($bot, 'not-a-phone');
+
+    $reply = $bot->reply();
+    $reply->assertReplyText('❌ Invalid phone number. Please enter a valid phone number.');
+
+    expect(SavedAd::where('olx_id', EXPECTED_OLX_ID)
+        ->where('telegram_chat_id', (string) TEST_CHAT_ID)
+        ->whereNull('phone')
+        ->count())->toBe(1);
+
+    // A subsequent valid phone is still accepted.
+    sendWithUser($bot, '+380501112233');
+
+    $reply = $bot->reply();
+    $reply->assertCalled('sendMessage');
+    $reply->assertReplyText('✅ Phone number successfully added to the advertisement.');
+
+    /** @var SavedAd $ad */
+    $ad = SavedAd::where('source', 'manual')
+        ->where('telegram_chat_id', (string) TEST_CHAT_ID)
+        ->where('olx_id', EXPECTED_OLX_ID)
+        ->first();
+
+    expect($ad->phone)->toBe('+380501112233');
+});
+
+test('user can cancel manual phone entry and ad stays without phone', function () {
+    /** @var FakeNutgram $bot */
+    $bot = app(Nutgram::class);
+
+    adminChatId();
+
+    fakeOlxOfferWithoutPhone();
+
+    sendWithUser($bot, '/savelisting');
+    $bot->reply();
+    sendWithUser($bot, LISTING_URL);
+
+    $bot->reply();
+
+    sendWithUser($bot, '/cancel');
+
+    $reply = $bot->reply();
+    $reply->assertReplyText('👌 Advertisement kept without a phone number. You can add it later.');
+
+    /** @var SavedAd $ad */
+    $ad = SavedAd::where('source', 'manual')
+        ->where('telegram_chat_id', (string) TEST_CHAT_ID)
+        ->where('olx_id', EXPECTED_OLX_ID)
+        ->first();
+
+    expect($ad)->not->toBeNull()->and($ad->phone)->toBeNull();
+});
+
+test('another user cannot update a different user\'s advertisement phone', function () {
+    /** @var FakeNutgram $bot */
+    $bot = app(Nutgram::class);
+
+    adminChatId();
+
+    fakeOlxOfferWithoutPhone();
+
+    sendWithUser($bot, '/savelisting');
+    $bot->reply();
+    sendWithUser($bot, LISTING_URL);
+
+    $bot->reply();
+
+    // A different user/chat submits a phone number.
+    $bot->hearMessage([
+        'text' => '+380501112233',
+        'chat' => ['id' => OTHER_CHAT_ID],
+        'from' => ['id' => OTHER_USER_ID],
+    ]);
+
+    $bot->reply();
+
+    /** @var SavedAd $ad */
+    $ad = SavedAd::where('source', 'manual')
+        ->where('telegram_chat_id', (string) TEST_CHAT_ID)
+        ->where('olx_id', EXPECTED_OLX_ID)
+        ->first();
+
+    expect($ad)->not->toBeNull()->and($ad->phone)->toBeNull();
+});
+
+test('ad saved with phone keeps existing behavior without manual input', function () {
+    /** @var FakeNutgram $bot */
+    $bot = app(Nutgram::class);
+
+    adminChatId();
+
+    fakeOlxOfferWithPhone();
+
+    SavedAd::where('olx_id', EXPECTED_OLX_ID)
+        ->where('telegram_chat_id', (string) TEST_CHAT_ID)
+        ->delete();
+
+    sendWithUser($bot, '/savelisting');
+    $bot->reply();
+    sendWithUser($bot, LISTING_URL);
+
+    $reply = $bot->reply();
+    $reply->assertCalled('sendMessage', 2);
+    $reply->assertReplyText('✅ Advertisement saved successfully (2 photos, +380501112233).', 1);
+
+    /** @var SavedAd $ad */
+    $ad = SavedAd::where('source', 'manual')
+        ->where('telegram_chat_id', (string) TEST_CHAT_ID)
+        ->where('olx_id', EXPECTED_OLX_ID)
+        ->first();
+
+    expect($ad)->not->toBeNull()->and($ad->phone)->toBe('+380501112233');
 });
