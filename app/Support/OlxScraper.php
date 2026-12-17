@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\Listing;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class OlxScraper
 {
@@ -60,6 +61,75 @@ class OlxScraper
     }
 
     /**
+     * Extract the first OLX listing URL from arbitrary message text.
+     */
+    public static function extractListingUrlFromText(string $text): ?string
+    {
+        if (preg_match('/https?:\/\/(?:www\.)?olx\.ua\/\S+/i', $text, $m)) {
+            return rtrim($m[0], ".,);]>\r\n");
+        }
+
+        return null;
+    }
+
+    /**
+     * Fetch an OLX offer via the REST offer API using OlxHttpClient (proxy pool + fingerprint retries).
+     *
+     * @return array{
+     *     offer: array<string, mixed>,
+     *     price: int|null,
+     *     images: string[],
+     *     phone: string|null,
+     * }|null
+     */
+    public static function fetchOlxApiOffer(OlxHttpClient $client, int $olxId, ?callable $onAttempt = null): ?array
+    {
+        try {
+            $response = $client->get(
+                url: "https://www.olx.ua/api/v1/offers/{$olxId}",
+                context: 'json',
+                logKey: 'OLX API fetch failed',
+                onAttempt: $onAttempt,
+            );
+
+            if (! $response->successful()) {
+                Log::warning('OLX API offer request unsuccessful', [
+                    'olx_id' => $olxId,
+                    'status' => $response->status(),
+                    'body' => Str::limit($response->body(), 200),
+                ]);
+
+                return null;
+            }
+
+            $offer = $response->json('data');
+
+            if (! is_array($offer) || empty($offer)) {
+                Log::warning('OLX API offer returned empty data', [
+                    'olx_id' => $olxId,
+                    'status' => $response->status(),
+                ]);
+
+                return null;
+            }
+
+            return [
+                'offer' => $offer,
+                'price' => Listing::extractPrice($offer),
+                'images' => Listing::extractImages($offer),
+                'phone' => null,
+            ];
+        } catch (\Throwable $e) {
+            Log::warning('OLX API offer fetch threw', [
+                'olx_id' => $olxId,
+                'error' => $e->getMessage(),
+            ]);
+
+            return null;
+        }
+    }
+
+    /**
      * Scrape OLX HTML listing page and return a normalized offer payload matching SyncOlxListings.
      *
      * @return array{
@@ -69,7 +139,7 @@ class OlxScraper
      *     phone: string|null,
      * }|null
      */
-    public static function scrapeOlxOffer(OlxHttpClient $client, string $url, ?int $olxId = null): ?array
+    public static function scrapeOlxOffer(OlxHttpClient $client, string $url, ?int $olxId = null, bool $fetchPhone = true): ?array
     {
         $olxId ??= self::scrapeListingUrl($url)['olx_id'];
 
@@ -93,7 +163,7 @@ class OlxScraper
             $parsed = self::parseHtml((string) $response->body());
 
             // Phone numbers are revealed via a separate OLX endpoint when absent from HTML state.
-            $phone = $parsed['phone'] ?? ($olxId !== null
+            $phone = $parsed['phone'] ?? ($fetchPhone && $olxId !== null
                 ? self::fetchOlxPhones($client, $olxId)
                 : null);
 

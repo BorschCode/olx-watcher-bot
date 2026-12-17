@@ -231,7 +231,7 @@ class OlxProxyPool
         $parts = parse_url($proxy);
 
         return $parts !== false
-            && in_array($parts['scheme'] ?? null, ['http', 'https'], true)
+            && ($parts['scheme'] ?? null) === 'https'
             && isset($parts['host'], $parts['port']);
     }
 
