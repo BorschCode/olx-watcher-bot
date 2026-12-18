@@ -20,6 +20,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property int|null $price
  * @property string[]|null $images
  * @property string|null $phone
+ * @property string|null $notes
  * @property bool $track_price
  * @property CarbonImmutable|null $published_at
  * @property CarbonImmutable|null $refreshed_at
@@ -49,6 +50,7 @@ class SavedAd extends Model
         'title',
         'url',
         'phone',
+        'notes',
         'price',
         'images',
         'published_at',
@@ -63,6 +65,7 @@ class SavedAd extends Model
             'olx_id' => 'integer',
             'price' => 'integer',
             'phone' => 'string',
+            'notes' => 'string',
             'images' => 'array',
             'published_at' => 'immutable_datetime',
             'refreshed_at' => 'immutable_datetime',
