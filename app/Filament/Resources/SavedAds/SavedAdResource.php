@@ -8,7 +8,10 @@ use BackedEnum;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\DeleteBulkAction;
+use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
+use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\TextInput;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Infolists\Components\ViewEntry;
 use Filament\Resources\Resource;
@@ -34,6 +37,24 @@ class SavedAdResource extends Resource
     protected static ?string $modelLabel = 'Збережене оголошення';
 
     protected static ?string $pluralModelLabel = 'Збережені оголошення';
+
+    public static function form(Schema $schema): Schema
+    {
+        return $schema->components([
+            TextInput::make('phone')
+                ->label('Телефон')
+                ->tel()
+                ->nullable()
+                ->maxLength(20)
+                ->placeholder('+380XXXXXXXXX'),
+
+            Textarea::make('notes')
+                ->label('Нотатки')
+                ->nullable()
+                ->rows(4)
+                ->columnSpanFull(),
+        ]);
+    }
 
     public static function infolist(Schema $schema): Schema
     {
@@ -79,6 +100,11 @@ class SavedAdResource extends Resource
                 TextEntry::make('created_at')
                     ->label('Збережено')
                     ->dateTime('d.m.Y H:i'),
+
+                TextEntry::make('notes')
+                    ->label('Нотатки')
+                    ->placeholder('—')
+                    ->columnSpanFull(),
             ])->columns(2),
 
             Section::make('Фото')->schema([
@@ -115,6 +141,12 @@ class SavedAdResource extends Resource
                     ->label('Телефон')
                     ->searchable()
                     ->copyable()
+                    ->placeholder('—'),
+
+                TextColumn::make('notes')
+                    ->label('Нотатки')
+                    ->limit(40)
+                    ->tooltip(fn (SavedAd $record): ?string => $record->notes)
                     ->placeholder('—'),
 
                 ToggleColumn::make('track_price')
@@ -158,6 +190,8 @@ class SavedAdResource extends Resource
             ->recordActions([
                 ViewAction::make()
                     ->modalWidth(Width::FourExtraLarge),
+                EditAction::make()
+                    ->modalWidth(Width::Large),
                 DeleteAction::make(),
             ])
             ->toolbarActions([
